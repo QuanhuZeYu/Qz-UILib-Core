@@ -344,6 +344,7 @@ public final class SceneFramePipeline implements AutoCloseable {
         runtime.inspectionReason(null, club.heiqi.uilib.ui.scene.inspection.SceneInspectionSnapshot.Category.INPUT);
         switch (event.kind) {
             case SEMANTIC:
+                if (!event.semanticCompletion.begin()) break;
                 event.semanticOutcome = runtime.dispatchSemantic(event.semantic, geometry)
                         ? club.heiqi.uilib.ui.scene.semantics.SceneSemanticRequest.Result.APPLIED
                         : club.heiqi.uilib.ui.scene.semantics.SceneSemanticRequest.Result.REJECTED;

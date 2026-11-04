@@ -98,7 +98,7 @@ public final class ScenePageSession implements AutoCloseable {
             club.heiqi.uilib.ui.scene.semantics.SceneSemanticRequest request,
             java.util.function.BiConsumer<club.heiqi.uilib.ui.scene.semantics.SceneSemanticRequest.Result,Throwable> callback) {
         domain.checkDispatch(); Objects.requireNonNull(request,"语义请求");
-        SceneSemanticCompletion result=new SceneSemanticCompletion(new java.util.concurrent.CompletableFuture<>(),callback);
+        SceneSemanticCompletion result=new SceneSemanticCompletion(callback);
         semanticRequests.add(result);result.future.whenComplete((value,error)->semanticRequests.remove(result));
         Runnable enqueue=()->{
             if(ended)result.finish(club.heiqi.uilib.ui.scene.semantics.SceneSemanticRequest.Result.CLOSED,null);
