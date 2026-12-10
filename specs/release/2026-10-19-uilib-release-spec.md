@@ -10,15 +10,15 @@ Core 交付 Java21、Java8 正式 Jar、开发与源码产物；gallery 和 core
 
 ## 版本与发布操作
 
-Core、Platform 与 Minecraft 本次统一为 5.0.0-beta5；独立 Forge 1.7.10 兼容 Mod Qz-UILib-Compat 当前为 1.0.0-beta2，依赖保持该仓声明的 5.0.0-beta4 组合。用户可验证域名为 quanhuzeyu.asia，Central 命名空间为 asia.quanhuzeyu，5.0 的公开 Maven group 为 asia.quanhuzeyu.uilib。默认 group 按有效版本选择：4.x 保留 club.heiqi.uilib，5.x 起使用新 group；显式 -PuilibGroup 优先。原有 -PuilibVersion 与 -PuilibRepository 调用无需为旧版本补充 group 参数；Java 包名及 4.x 历史不修改。Maven 版本、Mod 元数据、产物与 tag 使用同一版本；允许现有稳定 x.y.z、alpha/beta/rc 的连续编号写法（beta1、beta.1、beta-1），不把 tag 前缀引入 Maven 版本。所有预发布标记 GitHub prerelease 且不设为 latest；稳定版才可设为 latest。
+各仓自身版本由本仓 Git 独立生成，普通 build 无需手填版本；数字 semver 标签（如 5.0.0-beta5）确定基准，后续提交与未提交内容形成开发版本，无数字标签时使用 0.0.0-dev-g<revision>。正式发布须处于干净工作区上的精确 annotated 标签，调用 verifyReleaseVersion 并以 releaseTag 核对输入。Maven 元数据、Jar、ZIP 与 Mod 元数据统一使用本仓实际构建版本。Central 命名空间为 asia.quanhuzeyu；默认 Maven group 按各自版本选择：4.x 及以下沿用 club.heiqi.uilib，5.x 起使用 asia.quanhuzeyu.uilib，显式 -PuilibGroup 优先。Java 包名及历史制品保持。所有预发布标记 GitHub prerelease 且不设为 latest；稳定版才可设为 latest。
 
 普通分支与 PR 工作流只构建和上传 Actions artifact。实际发布使用 workflow_dispatch，接收既存 tag 与确认短语 PUBLISH <tag>，从该 tag 检出并完整构建，再创建或更新同一 Release。tag 不创建、不移动、不重写；发布并发按 tag 串行。PR 不取得发布权限或跨仓私有凭据。
 
 ## 分发与依赖
 
-GitHub Release assets 提供下载及离线产物；用户已授权接通 Maven Central，由工作站 agent 管理命名空间、构建配置与发布状态。Central 的账号、域名验证及签名准备就绪后作为公开 Maven 渠道，尚未实际发布的坐标不得宣称可解析。Core 与 Platform 使用已有 publishWorkspace 生成标准 Maven 布局的版本 ZIP，固定资产名分别为 qz-uilib-core-<version>-maven.zip、qz-uilib-platform-<version>-maven.zip；ZIP 根目录直接是 asia/quanhuzeyu/uilib/...，不额外嵌套仓名。Core 普通 CI 另提供 core-jars artifact，包含 qz-uilib-core-<version>.jar（Java21）与 qz-uilib-core-<version>-java8.jar；Release 也将这两个正式 Jar 作为独立附件提供，原 core-maven-zip artifact 与 Maven ZIP 保留。保留现有 -PuilibVersion 和 -PuilibRepository 用法、含义及消费既有 Maven URL 的能力；publishWorkspace 仍只写本地目录。
+GitHub Release assets 提供下载及离线产物；用户已授权接通 Maven Central，由工作站 agent 管理命名空间、构建配置与发布状态。Central 的账号、域名验证及签名准备就绪后作为公开 Maven 渠道，尚未实际发布的坐标不得宣称可解析。Core 与 Platform 使用已有 publishWorkspace 生成标准 Maven 布局的版本 ZIP，固定资产名分别为 qz-uilib-core-<version>-maven.zip、qz-uilib-platform-<version>-maven.zip；ZIP 根目录直接是 Maven group 路径，不额外嵌套仓名。Core 普通 CI 另提供 core-jars artifact，包含 qz-uilib-core-<version>.jar（Java21）与 qz-uilib-core-<version>-java8.jar；Release 也将这两个正式 Jar 作为独立附件提供，原 core-maven-zip artifact 与 Maven ZIP 保留。-PuilibRepository 继续指定 Maven 来源或本地发布目录；publishWorkspace 仍只写本地目录。
 
-Platform 的独立 CI 下载同版本 Core 的 Maven ZIP，Minecraft 下载同版本 Core 与 Platform ZIP，解到同一本地 Maven 目录后按原接口构建。下载使用明确仓名、tag 和唯一资产名；上游缺失即报告所需发布顺序，不读取工作站、邻仓源码/classes/build 或私有 submodule。发布顺序为 Core → Platform → Minecraft。构建产物选取来自明确任务输出，不从可能含旧版本的 build/libs 无差别发布。
+各下游独立声明上游 Maven 依赖，版本可与自身 Git 版本不同。Platform 的 Core 版本依次采用 uilibCoreVersion、uilibDependencyVersion、兼容别名 uilibVersion，默认 5.0.0-beta5；Core group 独立按该依赖版本推导，显式 uilibCoreGroup 或 uilibGroup 优先。CI 使用独立的 uilibCoreTag 与 Core 依赖版本下载 Maven ZIP，Minecraft 同样按所属依赖声明装配 Core 与 Platform。下载使用明确仓名、tag 和唯一资产名，并解到忽略的构建目录；上游缺失即报告所需发布顺序。依赖只经 Maven 消费，发布顺序为 Core → Platform → Minecraft。构建产物选取来自明确任务输出。
 
 Central 凭据与签名密钥通过受支持的安全存储和发布 job 使用，不进入公开仓或日志。独立测试消费者可继续由 Maven ZIP 供 CI 使用；Central 中的生产 publication 须具备真实 sources/javadoc、完整 POM、签名及有效依赖。发布为不可变版本，先验证部署再由明确发行操作公开。
 

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '已存在的发布 tag，例如 5.0.0-beta1 或 v5.0.0-beta1'
+        description: '已存在的 annotated 发布 tag，例如 5.0.0-beta5'
         required: true
         type: string
       confirm:
@@ -28,8 +28,7 @@ jobs:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
           persist-credentials: false
-      - name: 校验 tag、确认短语与版本
-        id: version
+      - name: 校验发布确认与静态文案
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -37,23 +36,11 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$INPUT_TAG"
-          if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-](alpha|beta|rc)[.-]?[0-9]+)?$ ]]; then
-            echo "tag 格式无效：$TAG" >&2; exit 1
-          fi
           if [[ "$INPUT_CONFIRM" != "PUBLISH $TAG" ]]; then
-            echo "确认短语不匹配：需要 PUBLISH $TAG" >&2; exit 1
+            echo "确认短语不匹配：需要 PUBLISH $TAG" >&2
+            exit 1
           fi
           test -f ".changelogs/$TAG.md" || { echo "缺少静态发布说明" >&2; exit 1; }
-          VERSION="${TAG#v}"
-          DECLARED="$(sed -n 's/^uilibVersion=//p' gradle.properties | tr -d '\r')"
-          if [[ "$DECLARED" != "$VERSION" ]]; then
-            echo "gradle.properties 版本 $DECLARED 与 tag $TAG 不一致" >&2; exit 1
-          fi
-          if [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
-            echo "tag $TAG 未指向本次检出的提交" >&2; exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -65,6 +52,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
+      - name: 校验 Git 发布版本
+        id: version
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION_OUTPUT="$(./gradlew verifyReleaseVersion versionInfo "-PreleaseTag=$INPUT_TAG" --no-daemon --console=plain -q)"
+          printf '%s\n' "$VERSION_OUTPUT"
+          VERSION="$(printf '%s\n' "$VERSION_OUTPUT" | sed -n 's/^QZ_VERSION=//p' | tr -d '\r')"
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: 从 tag 完整构建
         shell: bash
         env:
