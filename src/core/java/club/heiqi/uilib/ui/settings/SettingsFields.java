@@ -1,5 +1,6 @@
 package club.heiqi.uilib.ui.settings;
 
+import club.heiqi.uilib.ui.config.ConfigNumberRange;
 import club.heiqi.uilib.ui.reactive.Owner;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -41,8 +42,10 @@ public final class SettingsFields {
 
     private SceneNode row(SceneAppearance style, ReadableSignal<String> label, ReadableSignal<String> description,
             SceneField.Content content, ReadableSignal<String> error, boolean inline) {
-        Objects.requireNonNull(label, "label"); Objects.requireNonNull(description, "description");
-        Objects.requireNonNull(content, "content"); Objects.requireNonNull(error, "error");
+        Objects.requireNonNull(label, "label");
+        Objects.requireNonNull(description, "description");
+        Objects.requireNonNull(content, "content");
+        Objects.requireNonNull(error, "error");
         return SceneField.create(context, () -> style.colors.get().source,
                 () -> new SceneField.Labels(label.get(), description.get(), error.get(), inline), content)
                 .bind(NodeBinding.value(() -> style.colors.get().source.metrics(SceneControlMetrics.Kind.FIELD).gap,
@@ -60,26 +63,87 @@ public final class SettingsFields {
     /** 文本草稿由业务持有，未完成输入与字段错误保留在同一工作区。 */
     public SceneNode text(ReadableSignal<String> label, ReadableSignal<String> description,
             ReadableSignal<String> value, Consumer<String> change, ReadableSignal<Boolean> enabled, ReadableSignal<String> error) {
-        Objects.requireNonNull(value, "value"); Objects.requireNonNull(change, "change");
-        Objects.requireNonNull(enabled, "enabled");
         SceneAppearance style = new SceneAppearance(context, theme);
+        SceneNode editor = textEditor(style, value, change, enabled);
+        return row(style, label, description, new SceneField.Content(style.field(editor), editor, null), error, false);
+    }
+
+    private SceneNode textEditor(SceneAppearance style, ReadableSignal<String> value, Consumer<String> change,
+            ReadableSignal<Boolean> enabled) {
+        Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(change, "change");
+        Objects.requireNonNull(enabled, "enabled");
         Owner owner = style.scope.child();
         ReadableSignal<SceneTheme> editorTheme = () -> style.colors.get().editorTheme();
         SceneEditState state = new SceneEditState(context.domain(), value.get());
-        context.domain().effect(owner, () -> {
+        Runnable synchronize = () -> {
             // 与 SceneEditState 单行入口共用规范化，使 reset 快照与业务草稿保持同值。
             String next = Objects.requireNonNull(value.get(), "字段草稿").replace("\r", "").replace("\n", "");
             // 此 Signal 本身就是业务草稿；显式放弃/恢复须结束旧输入联系，同值输入保留选区与历史。
-            if (!next.equals(state.text().get())) state.reset(next);
-        });
-        SceneNode editor = SceneTextField.create(context, state, editorTheme, () -> false,
+            if (!next.equals(state.text().get())) {
+                state.reset(next);
+            }
+        };
+        context.domain().effect(owner, synchronize);
+        return SceneTextField.create(context, state, editorTheme, () -> false,
                 submission -> {
-                    if (state.accept(submission, submission.text)) change.accept(submission.text);
+                    if (state.accept(submission, submission.text)) {
+                        change.accept(submission.text);
+                        synchronize.run();
+                    }
                 }, SceneTextField.SubmitPolicy.INPUT, () -> "", false)
                 .size(Size.fill(1), Size.natural())
-                .bind(NodeBinding.value(enabled, SceneNode::enabled));
-        return row(style, label, description, new SceneField.Content(style.field(editor), editor, null), error, false)
+                .bind(NodeBinding.value(enabled, SceneNode::enabled))
                 .own(owner);
+    }
+
+    public SceneNode number(ReadableSignal<String> label, ReadableSignal<String> description,
+            Signal<String> raw, ConfigNumberRange range, double step, boolean slider,
+            ReadableSignal<Boolean> enabled, ReadableSignal<String> error) {
+        Objects.requireNonNull(raw, "raw");
+        return number(label, description, raw, raw::set, range, step, slider, enabled, error);
+    }
+
+    /** 原始文本保留未完成输入；步长仅用于可选滑杆，不改写文本精度。 */
+    public SceneNode number(ReadableSignal<String> label, ReadableSignal<String> description,
+            ReadableSignal<String> raw, Consumer<String> change, ConfigNumberRange range, double step, boolean slider,
+            ReadableSignal<Boolean> enabled, ReadableSignal<String> error) {
+        SettingsNumericField.validate(range, step, slider);
+        Objects.requireNonNull(label, "label");
+        Objects.requireNonNull(description, "description");
+        Objects.requireNonNull(error, "error");
+        SceneAppearance style = new SceneAppearance(context, theme);
+        SceneNode editor = textEditor(style, raw, change, enabled);
+        SceneField.Content content = SettingsNumericField.content(context, style, label, description, error,
+                editor, raw, change, range, step, slider, enabled);
+        return row(style, label, description, content, error, false);
+    }
+
+    public SceneNode color(ReadableSignal<String> label, ReadableSignal<String> description,
+            Signal<String> raw, ReadableSignal<Boolean> enabled, ReadableSignal<String> error) {
+        Objects.requireNonNull(raw, "raw");
+        return color(label, description, raw, raw::set, enabled, error);
+    }
+
+    /** 六位 HEX 原文由业务草稿持有，非法输入立即清空色块并保留就地错误。 */
+    public SceneNode color(ReadableSignal<String> label, ReadableSignal<String> description,
+            ReadableSignal<String> raw, Consumer<String> change, ReadableSignal<Boolean> enabled,
+            ReadableSignal<String> error) {
+        SceneAppearance style = new SceneAppearance(context, theme);
+        SceneNode editor = textEditor(style, raw, change, enabled);
+        SceneNode swatch = new SceneNode()
+                .bind(NodeBinding.value(style.colors, (node, palette) -> {
+                    int size = palette.source.metrics(SceneControlMetrics.Kind.FIELD).iconSize;
+                    node.size(Size.fixed(size), Size.fixed(size));
+                }))
+                .bind(NodeBinding.value(() -> {
+                    try {
+                        return 0xff000000 | SettingsColors.parseRgb(raw.get());
+                    } catch (IllegalArgumentException failure) {
+                        return 0;
+                    }
+                }, SceneNode::background));
+        return row(style, label, description, new SceneField.Content(style.field(editor), editor, swatch), error, false);
     }
 
     public SceneNode toggle(ReadableSignal<String> label, ReadableSignal<String> description,
@@ -92,7 +156,8 @@ public final class SettingsFields {
     public SceneNode toggle(ReadableSignal<String> label, ReadableSignal<String> description,
             ReadableSignal<Boolean> value, Consumer<Boolean> change,
             ReadableSignal<Boolean> enabled, ReadableSignal<String> error) {
-        Objects.requireNonNull(value, "value"); Objects.requireNonNull(change, "change");
+        Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(change, "change");
         Objects.requireNonNull(enabled, "enabled");
         SceneAppearance style = new SceneAppearance(context, theme);
         SceneNode editor = SceneSwitch.create(context, value, label, () -> switchTheme(style.colors.get(), value.get()), change, false)
@@ -121,7 +186,8 @@ public final class SettingsFields {
     public <K> SceneNode choice(ReadableSignal<String> label, ReadableSignal<String> description,
             ReadableSignal<List<SceneSelect.Option<K>>> options, ReadableSignal<K> value, Consumer<K> change,
             ReadableSignal<Boolean> enabled, ReadableSignal<String> error) {
-        Objects.requireNonNull(value, "value"); Objects.requireNonNull(change, "change");
+        Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(change, "change");
         Objects.requireNonNull(enabled, "enabled");
         SceneAppearance style = new SceneAppearance(context, theme);
         SceneNode editor = SceneSelect.create(context, options, value, change, label,

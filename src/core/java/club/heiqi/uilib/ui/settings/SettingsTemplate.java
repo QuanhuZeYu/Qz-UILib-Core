@@ -1,7 +1,6 @@
 package club.heiqi.uilib.ui.settings;
 
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
-import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.*;
 import club.heiqi.uilib.ui.scene.host.ScenePage;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -25,6 +24,7 @@ public final class SettingsTemplate implements ScenePage {
     private final List<HeaderAction> headerActions = new ArrayList<>();
     private ReadableSignal<SceneTheme> theme;
     private Function<ScenePageContext, SceneNode> feedback, aside;
+    private SettingsNavigation navigation;
 
     public SettingsTemplate(ReadableSignal<String> title) {
         this.title = Objects.requireNonNull(title, "title");
@@ -42,6 +42,12 @@ public final class SettingsTemplate implements ScenePage {
     /** 完整主题同时服务外壳、导航与弹层；页面仍持有预览或发布策略。 */
     public SettingsTemplate theme(ReadableSignal<SceneTheme> value) {
         theme = Objects.requireNonNull(value, "theme"); return this;
+    }
+
+    /** 分类按钮、搜索结果和错误定位共用同一导航状态。 */
+    public SettingsTemplate navigation(SettingsNavigation value) {
+        navigation = Objects.requireNonNull(value, "navigation");
+        return this;
     }
 
     /** 分类元数据表达当前内容层级，草稿与提交策略由业务模型维护。 */
@@ -112,7 +118,13 @@ public final class SettingsTemplate implements ScenePage {
         ReadableSignal<Integer> gap = () -> ui.colors.get().source.metrics(SceneControlMetrics.Kind.PANEL).gap;
         ReadableSignal<Boolean> compact = () -> context.viewportWidth().get()
                 < Math.round(ui.colors.get().textStyle.logicalEm * 48) + gap.get() * 6;
-        Signal<String> selected = context.domain().signal(sections.isEmpty() ? "" : sections.get(0).id);
+        SettingsNavigation navigator = navigation == null ? new SettingsNavigation(context.domain()) : navigation;
+        List<String> sectionIds = new ArrayList<>();
+        for (Section section : sections) {
+            sectionIds.add(section.id);
+        }
+        navigator.initialize(context, sectionIds);
+        ReadableSignal<String> selected = navigator.selected();
         ReadableSignal<Integer> gutter = () -> gap.get() + ui.colors.get().source
                 .metrics(SceneControlMetrics.Kind.SCROLLBAR).scrollbarThickness;
         SceneNode content = column(gap, 3);
@@ -121,13 +133,11 @@ public final class SettingsTemplate implements ScenePage {
                         .motion(new ScrollMotionOptions(motion.spatial.get()).maximumDisplacement(24))
                         .colors(0, ui.colors.get().border, ui.colors.get().muted), editorTheme);
         SceneNode viewport = scrolling.viewport(SceneNode.Axis.COLUMN);
-        java.util.function.Consumer<String> navigate = id -> {
-            selected.set(id);
-            SceneScrollViewport.of(context, viewport).moveToPixels(0);
-        };
+        java.util.function.Consumer<String> navigate = navigator::select;
         SceneNode rail = motion.scroll(column(gap, 1).size(Size.fill(1), Size.fill(1)).clip(true).scrollable(true))
                 .bind(NodeBinding.value(compact, (n, value) -> n.visible(!value)));
         List<SceneSelect.Option<String>> options = new ArrayList<>();
+        Map<String, SceneNode> panels = new LinkedHashMap<>();
         // 面板只构造一次；分类动效只结束输入资格，外部草稿及原编辑身份持续保留。
         for (Section section : sections) {
             ReadableSignal<Boolean> active = () -> selected.get().equals(section.id);
@@ -138,8 +148,10 @@ public final class SettingsTemplate implements ScenePage {
             rail.add(ui.action(section.title, entry, () -> navigate.accept(section.id), SceneAppearance.Role.ENTRY, active)
                     .size(Size.fill(1), Size.natural()));
             options.add(new SceneSelect.Option<>(section.id, section::navigationTitle));
-            content.add(motion.reveal(column(gap, 3)
-                    .add(Objects.requireNonNull(section.content.apply(context), "分类内容")), active));
+            SceneNode panel = column(gap, 3)
+                    .add(Objects.requireNonNull(section.content.apply(context), "分类内容"));
+            panels.put(section.id, panel);
+            content.add(motion.reveal(panel, active));
         }
         SceneNode selector = SceneSelect.create(context, () -> options, selected, navigate, sectionLabel, () -> ui.colors.get().source, false)
                 .size(Size.fill(1), Size.natural());
@@ -185,6 +197,7 @@ public final class SettingsTemplate implements ScenePage {
                 .clip(true).scrollable(true);
         SceneNode supplement = aside == null ? null : Objects.requireNonNull(aside.apply(context), "辅助说明");
         return SettingsLayout.template(ui.colors, compact, toolbar, navigation, body, footer, supplement)
+                .bind(navigator.bind(SceneScrollViewport.of(context, viewport), panels))
                 .bind(NodeBinding.value(ui.colors, (n, palette) -> n.background(palette.canvas)))
                 .onEscape(() -> { close.run(); return true; })
                 .own(ui.scope);
