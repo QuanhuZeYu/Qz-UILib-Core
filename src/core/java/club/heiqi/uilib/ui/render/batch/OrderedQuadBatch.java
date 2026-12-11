@@ -3,6 +3,7 @@ package club.heiqi.uilib.ui.render.batch;
 import club.heiqi.uilib.ui.scene.layout.LayoutBox;
 import club.heiqi.uilib.ui.scene.geometry.SceneTransform;
 import club.heiqi.uilib.ui.scene.geometry.SceneClipRegion;
+import club.heiqi.uilib.ui.scene.geometry.SceneVertexColors;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,6 +18,8 @@ public final class OrderedQuadBatch {
         public final float x, y, width, height, u0, v0, u1, v1;
         public final float s0, t0, s1, t1, s2, t2, s3, t3;
         public final int layer, color;
+        /** 可选的四顶点颜色；color 仅在该值为 null 时作为统一颜色。 */
+        public final SceneVertexColors vertexColors;
 
         /** 从轴对齐区域生成四顶点。 */
         public Quad(
@@ -73,6 +76,21 @@ public final class OrderedQuadBatch {
                 float s0, float t0, float s1, float t1,
                 float s2, float t2, float s3, float t3,
                 int layer, int color) {
+            this(x0, y0, x1, y1, x2, y2, x3, y3,
+                    s0, t0, s1, t1, s2, t2, s3, t3, layer, color, null);
+        }
+
+        /** 逐顶点颜色与独立 UV 一并沿用原四顶点和固定 EBO 提交，不增加材质。 */
+        public Quad(
+                float x0, float y0, float x1, float y1,
+                float x2, float y2, float x3, float y3,
+                float s0, float t0, float s1, float t1,
+                float s2, float t2, float s3, float t3,
+                int layer, int color, SceneVertexColors vertexColors) {
+            if (vertexColors != null && vertexColors.vertexCount() != 4) {
+                throw new IllegalArgumentException("四顶点图元必须携带四项颜色");
+            }
+            this.vertexColors = vertexColors;
             if (!Float.isFinite(x0)
                     || !Float.isFinite(y0)
                     || !Float.isFinite(x1)
@@ -112,6 +130,15 @@ public final class OrderedQuadBatch {
             this.u1 = s2; this.v1 = t2;
             this.layer = layer;
             this.color = color;
+        }
+
+        /** 软件与 GL 读取同一归一化、未预乘通道；channel 为 R/G/B/A。 */
+        public float colorChannel(int vertex, int channel) {
+            if (vertex < 0 || vertex >= 4 || channel < 0 || channel >= 4) {
+                throw new IndexOutOfBoundsException("图元颜色索引越界");
+            }
+            if (vertexColors != null) return vertexColors.channel(vertex, channel);
+            return (color >>> (channel == 3 ? 24 : 16 - channel * 8) & 255) / 255f;
         }
 
         private static float end(float start, float extent) {

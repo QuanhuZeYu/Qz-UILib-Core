@@ -42,6 +42,7 @@
 | --- | --- | --- |
 | 语言资料与翻译结果从哪里来 | [语言与翻译](<content/2026-10-07-uilib-localization-spec.md>) | 独立资源流、选择/重载、键和参数、文案派生 |
 | 标准控件如何呈现与过渡 | [主题与标准控件](<content/2026-10-07-uilib-theme-spec.md>) | 全局主题、控件文案/焦点线索、复选/图标、默认动效角色和被动悬停 |
+| 如何直接选色与精确编辑颜色 | [完整颜色编辑器](<scene/uilib-color-picker-spec.md>) | 色相环、三角板、通道联动、独立工作色、确认与局部预览 |
 | 共同文本和自有标签如何解释 | [文本内容与富文本](<content/2026-10-07-uilib-text-content-spec.md>) | 共同内容、文本几何、链接身份、PLAIN/RICH_TAGS 与 DSL |
 | Markdown 文档如何解释 | [Markdown 文档](<content/uilib-markdown-spec.md>) | 固定 VS Code 参照、文档/HTML/frontmatter、公式入口与明确差异 |
 | 公式内部如何解析和布局 | [数学内容与排版](<content/uilib-math-content-spec.md>) | 公式语法、数学盒、嵌入、宏和完整交付范围 |

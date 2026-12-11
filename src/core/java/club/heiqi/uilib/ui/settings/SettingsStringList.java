@@ -153,6 +153,21 @@ public final class SettingsStringList {
         return new PageInfo(page.get(), entries.get().size(), pageSize);
     }
 
+    /** 递交追加意图；业务接受后复用原事务显示新条目所在页。 */
+    public void append(String value) {
+        context.domain().checkWrite();
+        Objects.requireNonNull(value, "列表条目");
+        if (!canChange() || root != null && (root.destroyed() || root.retired())) {
+            return;
+        }
+        synchronizeFromSource();
+        List<Entry> next = new ArrayList<>(entries.get());
+        next.add(new Entry(value, next.size()));
+        List<String> candidate = new ArrayList<>(observed);
+        candidate.add(value);
+        publish(next, candidate, (next.size() - 1) / pageSize);
+    }
+
     /** 只发布翻页意图，不建立另一套焦点或显露协调者。 */
     public boolean reveal(int index) {
         context.domain().checkWrite();
@@ -266,11 +281,7 @@ public final class SettingsStringList {
     }
 
     private void add() {
-        List<Entry> next = new ArrayList<>(entries.get());
-        next.add(new Entry("", next.size()));
-        List<String> candidate = new ArrayList<>(observed);
-        candidate.add("");
-        publish(next, candidate, (next.size() - 1) / pageSize);
+        append("");
     }
 
     private void remove(Entry entry) {

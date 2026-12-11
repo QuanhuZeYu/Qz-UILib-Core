@@ -4,7 +4,9 @@ import club.heiqi.uilib.ui.scene.image.ImagePlacement;
 import club.heiqi.uilib.ui.scene.geometry.SceneTransform;
 import club.heiqi.uilib.ui.scene.geometry.SceneClipRegion;
 import club.heiqi.uilib.ui.scene.geometry.SceneMesh;
+import club.heiqi.uilib.ui.scene.geometry.SceneVertexColors;
 import club.heiqi.uilib.ui.scene.layout.LayoutBox;
+import club.heiqi.uilib.ui.scene.surface.HostSurfaceContent;
 import club.heiqi.uilib.ui.scene.text.TextLayout;
 
 import java.util.Objects;
@@ -19,7 +21,8 @@ public final class PaintCommand {
         VIDEO,
         IMAGE_BRANCH_OVERLAY,
         PATH,
-        ORDER_BARRIER
+        ORDER_BARRIER,
+        HOST_SURFACE
     }
 
     /** 新路径或正式几何的caller裁剪事实；矩阵归为单位值也保留，旧工厂的world调用条件保持。 */
@@ -28,6 +31,8 @@ public final class PaintCommand {
     public final SceneClipRegion shapeClip;
     private final SceneClipRegion effectiveClip;
     public final SceneMesh mesh;
+    /** PATH 的可选逐顶点颜色；null 时沿用原 color 单色入口。 */
+    public final SceneVertexColors vertexColors;
     public final Kind kind;
     public final LayoutBox box, clip;
     public final int color;
@@ -35,6 +40,7 @@ public final class PaintCommand {
     public final ImagePlacement image;
     public final Line line;
     public final club.heiqi.uilib.ui.scene.video.VideoPlacement video;
+    public final HostSurfaceContent hostSurface;
 
     /** 平端点线段，线宽沿法线居中；零长度不绘制，clip不改变端点或方向。 */
     public static final class Line {
@@ -149,6 +155,31 @@ public final class PaintCommand {
     private PaintCommand(Kind kind, LayoutBox box, LayoutBox clip, int color, TextLayout text, ImagePlacement image,
             PaintPlan pendingPaint, PaintPlan failedPaint, PaintPlan readyOverlay, PaintCommand branchSource, Line line,
             club.heiqi.uilib.ui.scene.video.VideoPlacement video, SceneMesh mesh, SceneTransform transform, SceneClipRegion shapeClip,boolean sceneGeometry) {
+        this(kind, box, clip, color, text, image, pendingPaint, failedPaint, readyOverlay, branchSource, line,
+                video, mesh, transform, shapeClip, sceneGeometry, null);
+    }
+
+    private PaintCommand(Kind kind, LayoutBox box, LayoutBox clip, int color, TextLayout text, ImagePlacement image,
+            PaintPlan pendingPaint, PaintPlan failedPaint, PaintPlan readyOverlay, PaintCommand branchSource, Line line,
+            club.heiqi.uilib.ui.scene.video.VideoPlacement video, SceneMesh mesh, SceneTransform transform,
+            SceneClipRegion shapeClip, boolean sceneGeometry, SceneVertexColors vertexColors) {
+        this(kind, box, clip, color, text, image, pendingPaint, failedPaint, readyOverlay, branchSource, line,
+                video, mesh, transform, shapeClip, sceneGeometry, vertexColors, null);
+    }
+
+    private PaintCommand(Kind kind, LayoutBox box, LayoutBox clip, int color, TextLayout text, ImagePlacement image,
+            PaintPlan pendingPaint, PaintPlan failedPaint, PaintPlan readyOverlay, PaintCommand branchSource, Line line,
+            club.heiqi.uilib.ui.scene.video.VideoPlacement video, SceneMesh mesh, SceneTransform transform,
+            SceneClipRegion shapeClip, boolean sceneGeometry, SceneVertexColors vertexColors, HostSurfaceContent hostSurface) {
+        if ((kind == Kind.HOST_SURFACE) != (hostSurface != null)) {
+            throw new IllegalArgumentException("HOST_SURFACE 必须携带封闭宿主内容");
+        }
+        this.hostSurface = hostSurface;
+        if (vertexColors != null && (kind != Kind.PATH || mesh == null
+                || vertexColors.vertexCount() != mesh.vertexCount())) {
+            throw new IllegalArgumentException("逐顶点颜色必须与PATH网格逐项对应");
+        }
+        this.vertexColors = vertexColors;
         this.sceneGeometry=sceneGeometry;this.mesh=mesh;this.transform=Objects.requireNonNull(transform);this.shapeClip=Objects.requireNonNull(shapeClip);
         effectiveClip=clip==null?shapeClip:shapeClip.intersect(SceneClipRegion.rectangle(clip).transformed(transform));
         this.video = video;
@@ -190,7 +221,7 @@ public final class PaintCommand {
             if(!region.unbounded())localClip=clip==null?region.bounds():clip.intersect(region.bounds());
             region=SceneClipRegion.UNBOUNDED;
         }
-        PaintCommand result=new PaintCommand(kind,box,localClip,color,text,image,pending,failed,ready,source,line,video,mesh,combined,region,true);
+        PaintCommand result=new PaintCommand(kind,box,localClip,color,text,image,pending,failed,ready,source,line,video,mesh,combined,region,true,vertexColors,hostSurface);
         mapped.put(this,result);return result;
     }
     /** 网格已按本次曲线精度准备，顶点与box均在当前命令的局部布局frame中。 */
@@ -198,6 +229,23 @@ public final class PaintCommand {
         Objects.requireNonNull(mesh,"路径网格");LayoutBox bounds=SceneClipRegion.of(mesh).bounds();
         if(bounds==null)throw new IllegalArgumentException("路径超出布局坐标范围");
         return new PaintCommand(Kind.PATH,bounds,clip,color,null,null,null,null,null,null,null,null,mesh,SceneTransform.IDENTITY,SceneClipRegion.UNBOUNDED);
+    }
+
+    /**
+     * 逐顶点 ARGB 三角填充，与 mesh 顶点一一对应并快照 colors。
+     * RGB 在现有 sRGB 编码通道内按重心线性插值，alpha 独立插值；裁剪与仿射不改颜色对应关系。
+     */
+    public static PaintCommand coloredPath(SceneMesh mesh, LayoutBox clip, int[] colors) {
+        Objects.requireNonNull(mesh, "路径网格");
+        Objects.requireNonNull(colors, "顶点颜色");
+        if (colors.length != mesh.vertexCount()) {
+            throw new IllegalArgumentException("顶点颜色数量必须等于网格顶点数量");
+        }
+        LayoutBox bounds = SceneClipRegion.of(mesh).bounds();
+        if (bounds == null) throw new IllegalArgumentException("路径超出布局坐标范围");
+        return new PaintCommand(Kind.PATH, bounds, clip, 0xFFFFFFFF, null, null, null, null, null,
+                null, null, null, mesh, SceneTransform.IDENTITY, SceneClipRegion.UNBOUNDED, true,
+                SceneVertexColors.fromArgb(colors));
     }
 
     public static PaintCommand image(LayoutBox box, LayoutBox clip, ImagePlacement image) {
@@ -270,6 +318,13 @@ public final class PaintCommand {
                 Objects.requireNonNull(video, "video"));
     }
 
+    /** 宿主内容仅声明身份、版本与纯值；实际 renderer 由当前宿主显式注册。 */
+    public static PaintCommand hostSurface(LayoutBox box, LayoutBox clip, HostSurfaceContent content) {
+        return new PaintCommand(Kind.HOST_SURFACE, box, clip, 0xFFFFFFFF, null, null, null, null, null,
+                null, null, null, null, SceneTransform.IDENTITY, SceneClipRegion.UNBOUNDED, false, null,
+                Objects.requireNonNull(content, "宿主内容"));
+    }
+
     PaintCommand presented(int dx, int dy, float opacity, LayoutBox limit,
             java.util.Map<PaintCommand, PaintCommand> mapped) {
         if (kind == Kind.ORDER_BARRIER) return this;
@@ -291,7 +346,8 @@ public final class PaintCommand {
                 pending, failed, ready, branch, movedLine, video == null || geometric ? video : video.translated(dx, dy),
                 mesh==null||geometric?mesh:mesh.transformed(SceneTransform.translation(dx,dy)),
                 geometric?SceneTransform.translation(dx,dy).multiply(transform):transform,
-                geometric?shapeClip.transformed(SceneTransform.translation(dx,dy)).intersect(SceneClipRegion.rectangle(limit)):shapeClip,sceneGeometry);
+                geometric?shapeClip.transformed(SceneTransform.translation(dx,dy)).intersect(SceneClipRegion.rectangle(limit)):shapeClip,
+                sceneGeometry, vertexColors == null ? null : vertexColors.withOpacity(opacity), hostSurface);
         mapped.put(this, result);
         return result;
     }

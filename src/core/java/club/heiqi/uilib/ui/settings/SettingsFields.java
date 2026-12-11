@@ -18,6 +18,8 @@ import java.util.function.Consumer;
 public final class SettingsFields {
     private final ScenePageContext context;
     private final ReadableSignal<SceneTheme> theme;
+    private SceneColorPicker.Labels colorLabels = SceneColorPicker.defaultLabels();
+    private ReadableSignal<?> colorSource;
 
     public SettingsFields(ScenePageContext context) {
         this(context, Objects.requireNonNull(context, "context").theme());
@@ -27,6 +29,18 @@ public final class SettingsFields {
     public SettingsFields(ScenePageContext context, ReadableSignal<SceneTheme> theme) {
         this.context = Objects.requireNonNull(context, "context");
         this.theme = Objects.requireNonNull(theme, "theme");
+    }
+
+    /** 颜色组合共用页面语言流，文案读取时仍追踪 Labels 内的 Signal。 */
+    public SettingsFields colorLabels(SceneColorPicker.Labels labels) {
+        colorLabels = Objects.requireNonNull(labels, "labels");
+        return this;
+    }
+
+    /** 动态工作区可显式提供目标身份或重置代际，按对象引用比较；固定配置键无需设置。 */
+    public SettingsFields colorSource(ReadableSignal<?> identity) {
+        colorSource = Objects.requireNonNull(identity, "identity");
+        return this;
     }
 
     public SceneNode row(ReadableSignal<String> label, ReadableSignal<String> description,
@@ -141,25 +155,22 @@ public final class SettingsFields {
         return color(label, description, raw, raw::set, enabled, error);
     }
 
-    /** 六位 HEX 原文由业务草稿持有，非法输入立即清空色块并保留就地错误。 */
+    /** 六位 HEX 原文由业务草稿持有；拾色器确认才递交新值，取消不回写旧值。 */
     public SceneNode color(ReadableSignal<String> label, ReadableSignal<String> description,
             ReadableSignal<String> raw, Consumer<String> change, ReadableSignal<Boolean> enabled,
             ReadableSignal<String> error) {
+        return color(label, description, raw, change, enabled, error, rgb -> {});
+    }
+
+    /** 工作色仅投影到调用方的局部样例，关闭、外部重置或卸载以 null 撤下覆盖。 */
+    public SceneNode color(ReadableSignal<String> label, ReadableSignal<String> description,
+            ReadableSignal<String> raw, Consumer<String> change, ReadableSignal<Boolean> enabled,
+            ReadableSignal<String> error, Consumer<Integer> preview) {
         SceneAppearance style = new SceneAppearance(context, theme);
-        SceneNode editor = textEditor(style, raw, change, enabled);
-        SceneNode swatch = new SceneNode()
-                .bind(NodeBinding.value(style.colors, (node, palette) -> {
-                    int size = palette.source.metrics(SceneControlMetrics.Kind.FIELD).iconSize;
-                    node.size(Size.fixed(size), Size.fixed(size));
-                }))
-                .bind(NodeBinding.value(() -> {
-                    try {
-                        return 0xff000000 | SettingsColors.parseRgb(raw.get());
-                    } catch (IllegalArgumentException failure) {
-                        return 0;
-                    }
-                }, SceneNode::background));
-        return row(style, label, description, new SceneField.Content(style.field(editor), editor, swatch), error, false);
+        SceneColorPicker picker = new SceneColorPicker(context, raw, change).theme(theme)
+                .name(label).enabled(enabled).labels(() -> colorLabels).preview(preview);
+        if (colorSource != null) picker.sourceIdentity(colorSource);
+        return row(style, label, description, picker.content(), error, false);
     }
 
     public SceneNode toggle(ReadableSignal<String> label, ReadableSignal<String> description,

@@ -92,10 +92,47 @@ final class FormComponentsPage {
                         1,
                         false));
         orderedStrings(p, theme, e);
+        colors(p, theme, e);
         e.root.bind(
                 NodeBinding.shortcuts(
                         SceneShortcut.Scope.PAGE, SceneShortcut.primary(SceneKey.F, search.focus)));
         return e.root;
+    }
+
+    private static void colors(ScenePageContext page, ReadableSignal<SceneTheme> theme, ComponentExamples e) {
+        Signal<String> raw = page.domain().signal("#3B82F6");
+        Signal<Integer> preview = page.domain().signal(null);
+        SettingsFields fields = new SettingsFields(page, theme);
+        SceneNode sample = e.style.card(SceneAppearance.column(8)
+                .add(e.style.label(() -> "局部样例：拾色中实时预览，取消撤下覆盖。", 1, false))
+                .add(new SceneNode().size(club.heiqi.uilib.ui.scene.layout.Size.fill(1),
+                        club.heiqi.uilib.ui.scene.layout.Size.fixed(48))
+                        .bind(NodeBinding.value(() -> {
+                            if (preview.get() != null) return 0xff000000 | preview.get();
+                            try {
+                                return 0xff000000 | club.heiqi.uilib.ui.settings.SettingsColors.parseRgb(raw.get());
+                            } catch (IllegalArgumentException failure) {
+                                return 0;
+                            }
+                        }, SceneNode::background))));
+        e.section("色相环与三角拾色器",
+                "打开色块，使用真实三角板和 HEX/RGB/HSV 输入；灰黑保留 hue。确认才写草稿，松开与取消都不保存。",
+                fields.color(() -> "样例颜色", () -> "非法 HEX 保留原文，原色与工作色独立。",
+                        raw, raw::set, () -> true, () -> {
+                            try {
+                                club.heiqi.uilib.ui.settings.SettingsColors.parseRgb(raw.get());
+                                return "";
+                            } catch (IllegalArgumentException failure) {
+                                return "HEX 尚未有效。";
+                            }
+                        }, preview::set),
+                sample,
+                SceneLayouts.wrap(8)
+                        .add(e.style.action("外部重置", null, () -> raw.set("#3B82F6"), SceneAppearance.Role.OUTLINE))
+                        .add(e.style.action("设为灰色", null, () -> raw.set("#808080"), SceneAppearance.Role.OUTLINE))
+                        .add(e.style.action("设为黑色", null, () -> raw.set("#000000"), SceneAppearance.Role.OUTLINE))
+                        .add(e.style.action("保留非法草稿", null, () -> raw.set("#12"), SceneAppearance.Role.OUTLINE)),
+                e.style.label(() -> "外部草稿：" + raw.get(), .9f, true));
     }
 
     private static void orderedStrings(ScenePageContext page, ReadableSignal<SceneTheme> theme, ComponentExamples e) {

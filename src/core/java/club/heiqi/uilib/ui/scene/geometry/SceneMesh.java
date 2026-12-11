@@ -10,12 +10,20 @@ public final class SceneMesh {
     public final double minX,minY,maxX,maxY;
     SceneMesh(double[] positions){this(positions,false);}
     private SceneMesh(double[] positions,boolean rectangle){
+        java.util.Objects.requireNonNull(positions, "三角形坐标");
+        if (positions.length % 6 != 0) throw new IllegalArgumentException("三角形坐标数量须为6的倍数");
         for(double value:positions)if(!Double.isFinite(value))throw new IllegalArgumentException("网格坐标必须有限");
         this.positions=positions.clone();double left=Double.POSITIVE_INFINITY,top=left,right=Double.NEGATIVE_INFINITY,bottom=right;
         for(int i=0;i<positions.length;i+=2){left=Math.min(left,positions[i]);top=Math.min(top,positions[i+1]);right=Math.max(right,positions[i]);bottom=Math.max(bottom,positions[i+1]);}
         minX=positions.length==0?0:left;minY=positions.length==0?0:top;maxX=positions.length==0?0:right;maxY=positions.length==0?0:bottom;
         axisRectangle=rectangle&&minX<maxX&&minY<maxY;
     }
+
+    /** 每六个坐标依次为三个顶点的 x/y；保留三角形及顶点顺序，输入随后更改不影响网格。 */
+    public static SceneMesh triangles(double[] positions) {
+        return new SceneMesh(positions);
+    }
+
     public static SceneMesh rectangle(double x,double y,double width,double height){
         if(width<=0||height<=0)return EMPTY;
         return rectangleBounds(x,y,x+width,y+height);
