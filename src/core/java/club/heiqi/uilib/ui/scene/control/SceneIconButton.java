@@ -12,7 +12,7 @@ import java.util.Objects;
 /** 以普通 PaintPlan 绘制标准图形，共用实际尺寸 coverage 与完整名称。 */
 public final class SceneIconButton {
     public enum Symbol { STAR, STAR_FILLED, ARCHIVE, MAIL, MAIL_OPEN, SEARCH, CLOSE,
-        CHEVRON_LEFT, CHEVRON_RIGHT, INBOX, ALL_MAIL, THEME, SORT, CHECK, MINUS, CHECK_BOX, TAG, PEOPLE, MENU, SLIDERS, FILE, MONITOR, FOLDER, CHEVRON_DOWN }
+        CHEVRON_LEFT, CHEVRON_RIGHT, INBOX, ALL_MAIL, THEME, SORT, CHECK, MINUS, CHECK_BOX, TAG, PEOPLE, MENU, SLIDERS, FILE, MONITOR, FOLDER, CHEVRON_DOWN, CHEVRON_UP }
     private SceneIconButton() {}
     public static SceneNode create(ScenePageContext page, Symbol symbol, ReadableSignal<String> name,
             ReadableSignal<SceneTheme> theme, Runnable action) {

@@ -68,8 +68,21 @@ public final class SettingsFields {
         return row(style, label, description, new SceneField.Content(style.field(editor), editor, null), error, false);
     }
 
+    /** 只读文本仍可聚焦、选择与复制；浏览资格和动态值由调用者提供。 */
+    public SceneNode readOnlyText(ReadableSignal<String> label, ReadableSignal<String> description,
+            ReadableSignal<String> value, ReadableSignal<Boolean> canBrowse, ReadableSignal<String> error) {
+        SceneAppearance style = new SceneAppearance(context, theme);
+        SceneNode editor = textEditor(style, value, ignored -> {}, canBrowse, () -> true);
+        return row(style, label, description, new SceneField.Content(style.field(editor), editor, null), error, false);
+    }
+
     private SceneNode textEditor(SceneAppearance style, ReadableSignal<String> value, Consumer<String> change,
             ReadableSignal<Boolean> enabled) {
+        return textEditor(style, value, change, enabled, () -> false);
+    }
+
+    private SceneNode textEditor(SceneAppearance style, ReadableSignal<String> value, Consumer<String> change,
+            ReadableSignal<Boolean> enabled, ReadableSignal<Boolean> readOnly) {
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(change, "change");
         Objects.requireNonNull(enabled, "enabled");
@@ -85,11 +98,14 @@ public final class SettingsFields {
             }
         };
         context.domain().effect(owner, synchronize);
-        return SceneTextField.create(context, state, editorTheme, () -> false,
+        return SceneTextField.create(context, state, editorTheme, readOnly,
                 submission -> {
                     if (state.accept(submission, submission.text)) {
-                        change.accept(submission.text);
-                        synchronize.run();
+                        try {
+                            change.accept(submission.text);
+                        } finally {
+                            synchronize.run();
+                        }
                     }
                 }, SceneTextField.SubmitPolicy.INPUT, () -> "", false)
                 .size(Size.fill(1), Size.natural())

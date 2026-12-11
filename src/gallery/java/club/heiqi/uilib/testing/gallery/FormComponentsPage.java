@@ -7,8 +7,14 @@ import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.input.SceneKey;
 import club.heiqi.uilib.ui.scene.input.SceneShortcut;
+import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+import club.heiqi.uilib.ui.settings.SettingsFields;
+import club.heiqi.uilib.ui.settings.SettingsStringList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 final class FormComponentsPage {
     private FormComponentsPage() {}
@@ -85,9 +91,45 @@ final class FormComponentsPage {
                         () -> filter.get().isEmpty() ? "全部示例内容" : "搜索结果：" + filter.get(),
                         1,
                         false));
+        orderedStrings(p, theme, e);
         e.root.bind(
                 NodeBinding.shortcuts(
                         SceneShortcut.Scope.PAGE, SceneShortcut.primary(SceneKey.F, search.focus)));
         return e.root;
+    }
+
+    private static void orderedStrings(ScenePageContext page, ReadableSignal<SceneTheme> theme, ComponentExamples e) {
+        Signal<List<String>> values = page.domain().signal(Arrays.asList("第一项", "重复项", "重复项", "第四项", "第五项"));
+        Signal<Boolean> accepting = page.domain().signal(true);
+        Signal<String> error = page.domain().signal("");
+        SettingsFields fields = new SettingsFields(page, theme);
+        SettingsStringList list = new SettingsStringList(page, values, next -> {
+            if (accepting.get()) {
+                values.set(next);
+                error.set("");
+            } else {
+                error.set("业务拒绝本次更改，列表继续显示来源值。");
+            }
+        }).theme(theme).title(() -> "有序条目").pageSize(3).error(error)
+                .rowError(index -> values.get().get(index).isEmpty() ? "条目尚未完成，可继续编辑。" : "");
+        SceneNode actions = SceneLayouts.wrap(8)
+                .add(e.style.action("替换外部来源", null, () -> {
+                    values.set(Arrays.asList("外部第一项", "重复项", "重复项", "外部第四项", "外部第五项"));
+                    error.set("");
+                }, SceneAppearance.Role.OUTLINE))
+                .add(e.style.action("清空列表", null, () -> {
+                    values.set(Collections.emptyList());
+                    error.set("");
+                }, SceneAppearance.Role.OUTLINE))
+                .add(e.style.action(() -> "定位第五项", null,
+                        SceneCommand.of(() -> values.get().size() >= 5, () -> list.reveal(4)),
+                        SceneAppearance.Role.GHOST));
+        e.section("受控有序文本列表",
+                "每页只准备三行；重复文本各有身份。编辑、排序和增删都向业务递交完整候选；关闭接受后立即回显原值。",
+                fields.toggle(() -> "接受编辑", () -> "关闭后仍可操作，用于观察业务拒绝和草稿回显。",
+                        accepting, () -> true, () -> ""),
+                list.create(), actions,
+                fields.readOnlyText(() -> "当前来源（可复制）", () -> "只读字段保留选择、复制和键盘浏览。",
+                        () -> String.join("；", values.get()), () -> true, () -> ""));
     }
 }
