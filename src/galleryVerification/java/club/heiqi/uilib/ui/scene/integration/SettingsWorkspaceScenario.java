@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /** 通过正式设置页面的语义与快捷键入口，核验真实配置文件的应用和保存。 */
 public final class SettingsWorkspaceScenario extends TestApplication {
@@ -43,7 +45,13 @@ public final class SettingsWorkspaceScenario extends TestApplication {
     }
 
     final class Fixture implements AutoCloseable {
-        final ReactiveDomain domain = ReactiveDomain.direct();
+        // 文件线程只递交完成事件。直接域可能仍在后台结算，随后同步读值会排队并提前返回。
+        final Thread owner = Thread.currentThread();
+        final LinkedBlockingQueue<Runnable> callbacks = new LinkedBlockingQueue<>();
+        final ReactiveDomain domain = new ReactiveDomain(action -> {
+            if (Thread.currentThread() == owner) action.run();
+            else callbacks.add(action);
+        });
         final VectorPresentationScenario.Host host = new VectorPresentationScenario.Host();
         final List<FontSource> builtins =
                 FontTextService.defaultSources(getClass().getClassLoader(), 1);
@@ -178,9 +186,19 @@ public final class SettingsWorkspaceScenario extends TestApplication {
                 observation.refresh();
                 if (!configuration.persisting().get()) domain.deferCleanup(() -> settled.complete(null));
             });
-            try { settled.get(10, java.util.concurrent.TimeUnit.SECONDS); }
-            catch (Exception failure) { throw new AssertionError("文件操作未完成", failure); }
-            finally { domain.execute(waiting[0]::dispose); }
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (!settled.isDone()) {
+                    Runnable callback = callbacks.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+                    require(callback != null, "文件操作未完成");
+                    callback.run();
+                }
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("等待文件操作被中断", failure);
+            } finally {
+                domain.execute(waiting[0]::dispose);
+            }
             session.frame();
         }
 

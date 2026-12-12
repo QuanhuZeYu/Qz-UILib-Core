@@ -15,6 +15,7 @@ import club.heiqi.uilib.ui.scene.layout.SceneGeometryView;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.motion.MotionPolicy;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
+import club.heiqi.uilib.ui.scene.paint.PaintCommand;
 import club.heiqi.uilib.ui.scene.paint.PaintPlan;
 import club.heiqi.uilib.ui.scene.text.TextEffects;
 import club.heiqi.uilib.ui.scene.text.TextDecoration;
@@ -60,6 +61,8 @@ public final class DensityControlsScenario extends TestApplication {
         PaintPlan last;
         public int width() { return 600; }
         public int height() { return 700; }
+        // 连续 MOVE 只在输入采样帧结算，沿用文字宿主的固定帧步长。
+        public long frameNanos() { return font.frameNanos(); }
         public long metricsRevision() { return 0; }
         public void replay(PaintPlan plan) { last = plan; }
         public TextLayout layout(String text, TextStyle style, int width) { return layout(text, style, width, TextPolicy.NORMAL); }
@@ -142,10 +145,15 @@ public final class DensityControlsScenario extends TestApplication {
                 require(box(session, button[0]).height == before[0] && box(session, modern[0]).height == before[3], "控件往返尺寸改变");
                 require(fixed[0].style().logicalEm == 27 && fixed[0].padding() == 0, "主题失效覆盖后续局部Signal");
             });
-            LayoutBox[] hit = new LayoutBox[1]; domain.execute(() -> hit[0] = box(session, button[0]));
-            session.pointer(ScenePointerEvent.move(hit[0].x + 1, hit[0].y + 1)); session.frame();
+            LayoutBox[] hit = new LayoutBox[1];
+            domain.execute(() -> hit[0] = box(session, button[0]));
+            session.pointer(ScenePointerEvent.move(hit[0].x + 1, hit[0].y + 1));
+            session.frame();
+            require(host.last.commands().stream().anyMatch(command -> command.kind == PaintCommand.Kind.TEXT
+                    && "密度按钮说明".equals(command.text.logicalText)), "换色基线帧未呈现按钮提示");
             int measured = host.layouts;
-            domain.execute(() -> dark[0].set(true)); session.frame();
+            domain.execute(() -> dark[0].set(true));
+            session.frame();
             require(host.layouts == measured, "纯配色造成控件或提示文字重新测量");
             session.pointer(ScenePointerEvent.down(0, hit[0].x + 1, hit[0].y + 1));
             session.pointer(ScenePointerEvent.up(0, hit[0].x + 1, hit[0].y + 1)); session.frame();
