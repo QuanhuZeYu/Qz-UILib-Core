@@ -15,16 +15,45 @@ final class SceneControlMotion {
     private Signal<Integer> color;
     void install(SceneNode node, ReadableSignal<MotionSpec> spec, ToIntFunction<SceneNode> target) { install(node, spec, target, "control.fill"); }
     void install(SceneNode node, ReadableSignal<MotionSpec> spec, ToIntFunction<SceneNode> target, String channel) {
+        install(node, spec, target, channel, null);
+    }
+
+    /** 文字明暗翻转时底色要同批到位。相同明暗下的悬停、选中和按压仍沿原动效续接。 */
+    void install(SceneNode node, ReadableSignal<MotionSpec> spec, ToIntFunction<SceneNode> target,
+            String channel, ReadableSignal<Boolean> inverted) {
         node.bind((runtime, self, owner) -> {
             color = runtime.domain().signal(target.applyAsInt(self));
-            return SceneMotion.color(() -> {
+            ReadableSignal<Integer> fill = () -> {
                 runtime.interactionRevision().get();
                 runtime.pointerRouter().hoverTarget().get();
                 runtime.pointerRouter().pressedTarget().get();
                 runtime.keyboardPressedTarget().get();
                 return target.applyAsInt(self);
-            }, () -> self.feedbackMotion() == null ? spec.get() : self.feedbackMotion(),
-                    channel, (n, value) -> { color.set(value); runtime.invalidatePaint(); }).activate(runtime, self, owner);
+            };
+            return new BindingActivation() {
+                private boolean previous = inverted != null && inverted.get();
+                private boolean switching;
+                private final BindingActivation transition = SceneMotion.color(fill, this::strategy, channel, (n, value) -> {
+                    color.set(value);
+                    runtime.invalidatePaint();
+                }).activate(runtime, self, owner);
+
+                private MotionSpec strategy() {
+                    if (switching) return MotionSpec.instant();
+                    return self.feedbackMotion() == null ? spec.get() : self.feedbackMotion();
+                }
+
+                @Override public void refresh() {
+                    boolean current = inverted != null && inverted.get();
+                    switching = current != previous;
+                    previous = current;
+                    transition.refresh();
+                }
+
+                @Override public void close() {
+                    transition.close();
+                }
+            };
         });
     }
     /** 只读投影复用原轨迹，初挂或重挂从当前目标开始，卸载释放轨迹与绑定。

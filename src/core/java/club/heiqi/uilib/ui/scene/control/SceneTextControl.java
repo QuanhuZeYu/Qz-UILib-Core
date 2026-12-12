@@ -123,7 +123,8 @@ final class SceneTextControl implements SceneControl {
             ReadableSignal<SceneIconButton.Symbol> icon, SceneTextPolicy policy) {
         Objects.requireNonNull(colors, "colors"); Objects.requireNonNull(role, "role");
         return new SceneTextControl(() -> colors.get().defaultTheme(1,
-                role == SceneAppearance.Role.PRIMARY ? colors.get().onPrimary : colors.get().text, 10),
+                role == SceneAppearance.Role.PRIMARY ? colors.get().onPrimary : colors.get().text,
+                SceneAppearance.CONTROL_PADDING),
                 policy, true, icon);
     }
     @Override public SceneSemantics semantics(SceneNode node) {

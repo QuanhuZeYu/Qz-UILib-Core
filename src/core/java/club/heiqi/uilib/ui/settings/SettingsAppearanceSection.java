@@ -22,11 +22,11 @@ final class SettingsAppearanceSection {
 
     SceneNode build() {
         SceneNode choices = SceneGrid.create(ui.context,
-                        () -> new SceneGrid.Policy(ui.px(220), ui.px(16), ui.px(12)))
+                        () -> new SceneGrid.Policy(ui.px(152), ui.px(16), ui.px(12)))
                 .add(SettingsStyle.themeChoice(ui, "浅色外观", false, () -> ui.model.setTheme(ThemeMode.LIGHT)))
                 .add(SettingsStyle.themeChoice(ui, "深色外观", true, () -> ui.model.setTheme(ThemeMode.DARK)));
         SceneNode theme = ui.fields.row(() -> "界面主题",
-                () -> "设置页即时预览；应用后全局生效，保存后重启保留。", choices, () -> "");
+                () -> "选择后在此页预览，应用后全局生效。", choices, () -> "");
         SceneNode summary = ui.stack(6)
                 .add(ui.text(() -> {
                     if (ui.model.sources().get().isEmpty()) return "未配置字体候选";
@@ -37,7 +37,7 @@ final class SettingsAppearanceSection {
                 .add(ui.motion.reveal(ui.text("字体来源草稿 · 应用后生效", 12, true),
                         () -> !ui.declarations().equals(ui.configuration.current().candidates())));
         SceneNode fonts = ui.fields.row(() -> "字体来源",
-                () -> "按顺序尝试；当前来源缺少字形时，继续使用下一个来源。",
+                () -> "按列表顺序查找字形，缺字时使用下一个来源。",
                 new SceneField.Content(summary, summary,
                         ui.actions(ui.button("管理字体来源", manage, SceneAppearance.Role.OUTLINE))),
                 ui.model.fontError(), false);
@@ -46,7 +46,7 @@ final class SettingsAppearanceSection {
 
     private SceneNode sample() {
         SceneEditState sample = new SceneEditState(ui.context.domain(), SAMPLE, SceneEditState.Mode.MULTI_LINE);
-        ReadableSignal<SceneTheme> theme = () -> ui.colors.get().source.withTextStyle(
+        ReadableSignal<SceneTheme> theme = () -> ui.colors.get().editorTheme().withTextStyle(
                 new TextStyle("default", ui.px(18), ui.colors.get().text));
         SceneNode editor = SceneTextArea.create(ui.context, sample, theme, () -> false,
                         s -> sample.accept(s, s.text), SceneTextField.SubmitPolicy.CONFIRM,
@@ -59,7 +59,7 @@ final class SettingsAppearanceSection {
         ui.context.own(unavailable::destroy);
         SceneNode display = ui.stack(0).bind(NodeBinding.children(() -> Collections.singletonList(
                 ui.configuration.current().candidates().isEmpty() ? unavailable : field)));
-        return ui.fields.row(() -> "文字样本", () -> "使用当前生效字体；内容不会保存，字体草稿应用后才会改变这里。",
+        return ui.fields.row(() -> "文字样本", () -> "用当前生效字体试写，样本文字不会保存。",
                 new SceneField.Content(display, editor,
                         ui.actions(ui.button("重置", () -> sample.reset(SAMPLE), SceneAppearance.Role.GHOST))),
                 () -> "", false);

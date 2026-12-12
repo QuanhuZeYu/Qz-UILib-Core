@@ -5,6 +5,7 @@ import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
+import club.heiqi.uilib.ui.scene.text.FontStyle;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
 
@@ -61,31 +62,17 @@ public final class SceneField {
         Objects.requireNonNull(labels);
         Objects.requireNonNull(content);
         SceneAppearance style = new SceneAppearance(page, theme);
-        SceneNode name = style.label(() -> labels.get().name, 1, false);
+        SceneNode name = style.label(() -> labels.get().name, 1, false)
+                .bind(NodeBinding.value(style.colors, (node, palette) -> node.style(
+                        palette.textStyle.withColor(palette.text).withFontStyle(
+                                new FontStyle(600, palette.textStyle.fontStyle.posture)))));
         SceneNode help =
                 style.label(() -> labels.get().description, .86f, true)
                         .bind(
                                 NodeBinding.value(
                                         () -> !labels.get().description.isEmpty(),
                                         SceneNode::visible));
-        SceneNode error =
-                style.label(() -> labels.get().error, .86f, false)
-                        .bind(
-                                NodeBinding.value(
-                                        style.colors,
-                                        (node, palette) ->
-                                                node.style(
-                                                        palette.source
-                                                                .textStyle
-                                                                .withEm(
-                                                                        palette.source
-                                                                                        .textStyle
-                                                                                        .logicalEm
-                                                                                * .86f)
-                                                                .withColor(palette.error))))
-                        .bind(
-                                NodeBinding.value(
-                                        () -> !labels.get().error.isEmpty(), SceneNode::visible));
+        SceneNode error = style.error(() -> labels.get().error);
         content.editor.bind(
                 NodeBinding.semantics(
                         () ->
@@ -103,9 +90,13 @@ public final class SceneField {
                                     new SceneLayouts.SplitOptions(
                                             Math.round(theme.get().textStyle.logicalEm * 12),
                                             Math.round(theme.get().textStyle.logicalEm * .6f)));
+        SceneNode caption = SceneAppearance.column(0)
+                .bind(NodeBinding.value(() -> theme.get().gap / 2, SceneNode::gap))
+                .add(name)
+                .add(help);
         SceneNode split =
                 SceneLayouts.split(
-                        SceneAppearance.column(6).add(name).add(help),
+                        caption,
                         value,
                         () ->
                                 new SceneLayouts.SplitOptions(

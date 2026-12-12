@@ -15,14 +15,39 @@ import java.util.*;
 final class SettingsLayout {
     private SettingsLayout() {}
 
-    static SceneNode template(ReadableSignal<SceneAppearance.Palette> colors, ReadableSignal<Boolean> compact,
+    /** 导航、正文和页脚共用同一阅读边线；度量仅在窗口或主题变化时重新求值。 */
+    static final class Metrics {
+        final boolean compact, shortWindow;
+        final int gap, gutter, margin, sectionGap, rail, bodyX, maxReading, asideWidth, minBody;
+
+        Metrics(SceneAppearance.Palette palette, int width, int height) {
+            float em = palette.textStyle.logicalEm;
+            gap = palette.source.gap;
+            compact = width < Math.round(em * 48) + gap * 6;
+            shortWindow = height < Math.round(em * 32);
+            gutter = palette.source.metrics(SceneControlMetrics.Kind.SCROLLBAR).scrollbarThickness + gap / 2;
+            margin = compact ? gap : Math.max(gap * 2, Math.round(em * 1.5f));
+            sectionGap = shortWindow ? gap : gap * 2;
+            rail = compact ? 0 : Math.round(em * 12);
+            bodyX = compact ? 0 : rail + gap * 3;
+            maxReading = Math.round(em * 44);
+            asideWidth = Math.round(em * 14);
+            minBody = Math.round(em * 6);
+        }
+
+        int asideSpace(SceneNode aside) {
+            return aside != null && aside.visible() ? asideWidth + gap * 3 : 0;
+        }
+    }
+
+    static SceneNode template(ReadableSignal<Metrics> metrics,
             SceneNode toolbar, SceneNode navigation, SceneNode body, SceneNode footer, SceneNode aside) {
         SceneNode document = new SceneNode().size(Size.fill(1), Size.fill(1)).clip(true).scrollable(true)
-                .control(new TemplateDocument(colors, compact, toolbar, navigation, body, aside))
+                .control(new TemplateDocument(metrics, toolbar, navigation, body, aside))
                 .add(toolbar).add(navigation).add(body);
         if (aside != null) document.add(aside);
         return new SceneNode().size(Size.fill(1), Size.fill(1))
-                .control(new TemplateWorkspace(colors, compact, document, footer, aside))
+                .control(new TemplateWorkspace(metrics, document, footer, aside))
                 .add(document).add(footer);
     }
 
@@ -87,80 +112,83 @@ final class SettingsLayout {
 
     /** 优先按宿主空间分配操作区，短窗的文档溢出由正式视口承接。 */
     private static final class TemplateWorkspace extends Arrangement {
-        final ReadableSignal<SceneAppearance.Palette> colors;
-        final ReadableSignal<Boolean> compact;
-        final SceneNode document, footer, aside;
+        private final ReadableSignal<Metrics> metrics;
+        private final SceneNode document, footer, aside;
 
-        TemplateWorkspace(ReadableSignal<SceneAppearance.Palette> colors, ReadableSignal<Boolean> compact,
-                SceneNode document, SceneNode footer, SceneNode aside) {
-            this.colors = colors; this.compact = compact; this.document = document; this.footer = footer; this.aside = aside;
+        TemplateWorkspace(ReadableSignal<Metrics> metrics, SceneNode document, SceneNode footer, SceneNode aside) {
+            this.metrics = metrics;
+            this.document = document;
+            this.footer = footer;
+            this.aside = aside;
         }
-        public List<ReadableSignal<?>> measureDependencies(SceneNode node) { return Arrays.asList(colors, compact); }
+
+        public List<ReadableSignal<?>> measureDependencies(SceneNode node) {
+            return Collections.singletonList(metrics);
+        }
 
         Result layout(Constraints limits, SceneChildMeasurer children) {
-            SceneAppearance.Palette palette = colors.get();
-            float em = palette.textStyle.logicalEm;
-            int gap = palette.source.metrics(SceneControlMetrics.Kind.PANEL).gap;
-            int margin = Math.max(gap * 2, Math.round(em * 1.25f));
-            int rail = compact.get() ? 0 : Math.round(em * 12), columns = compact.get() ? 0 : gap * 5;
-            int side = aside != null && aside.visible() ? Math.round(em * 16) : 0, sideGap = side == 0 ? 0 : gap * 5;
-            int width = Math.max(0, Math.min(limits.availableWidth - margin * 2, rail + columns + Math.round(em * 40) + side + sideGap));
-            int reading = Math.max(0, width - rail - columns - side - sideGap);
+            Metrics m = metrics.get();
+            int fixed = m.bodyX + m.asideSpace(aside);
+            int width = Math.max(0, Math.min(limits.availableWidth - m.margin * 2, fixed + m.maxReading));
+            int reading = Math.max(0, width - fixed);
             int x = Math.max(0, (limits.availableWidth - width) / 2);
             int footerHeight = Math.min(limits.availableHeight / 2,
                     children.measureChild(footer, new Constraints(reading, Integer.MAX_VALUE)).height);
-            int remaining = Math.max(0, limits.availableHeight - footerHeight);
-            int minimumDocument = Math.min(remaining, Math.round(em * 3));
-            int separation = Math.min(gap * 2, Math.max(0, remaining - minimumDocument));
-            int verticalMargin = Math.min(margin, Math.max(0, (remaining - minimumDocument - separation) / 2));
+            int remaining = limits.availableHeight - footerHeight;
+            int spacing = Math.max(0, remaining - m.minBody);
+            int separation = Math.min(m.sectionGap, spacing);
+            int verticalMargin = Math.min(m.sectionGap, (spacing - separation) / 2);
             int footerY = limits.availableHeight - verticalMargin - footerHeight;
-            int documentHeight = Math.max(0, footerY - verticalMargin - separation);
+            int documentHeight = footerY - verticalMargin - separation;
             List<ChildPlacements.Entry> placed = new ArrayList<>();
             children.measureChild(document, new Constraints(width, documentHeight));
             place(placed, document, x, verticalMargin, width, documentHeight);
             children.measureChild(footer, new Constraints(reading, footerHeight));
-            place(placed, footer, x + rail + columns, footerY, reading, footerHeight);
+            place(placed, footer, x + m.bodyX, footerY, reading, footerHeight);
             return new Result(limits.availableWidth, limits.availableHeight, placed);
         }
     }
 
     /** 排列头部、分类与正文，低窗保留固定控件高度并按内容范围滚动。 */
     private static final class TemplateDocument extends Arrangement {
-        final ReadableSignal<SceneAppearance.Palette> colors;
-        final ReadableSignal<Boolean> compact;
-        final SceneNode toolbar, navigation, body, aside;
-        TemplateDocument(ReadableSignal<SceneAppearance.Palette> colors, ReadableSignal<Boolean> compact,
-                SceneNode toolbar, SceneNode navigation, SceneNode body, SceneNode aside) {
-            this.colors = colors; this.compact = compact;
-            this.toolbar = toolbar; this.navigation = navigation; this.body = body; this.aside = aside;
+        private final ReadableSignal<Metrics> metrics;
+        private final SceneNode toolbar, navigation, body, aside;
+
+        TemplateDocument(ReadableSignal<Metrics> metrics, SceneNode toolbar, SceneNode navigation,
+                SceneNode body, SceneNode aside) {
+            this.metrics = metrics;
+            this.toolbar = toolbar;
+            this.navigation = navigation;
+            this.body = body;
+            this.aside = aside;
         }
-        public List<ReadableSignal<?>> measureDependencies(SceneNode node) { return Arrays.asList(colors, compact); }
+
+        public List<ReadableSignal<?>> measureDependencies(SceneNode node) {
+            return Collections.singletonList(metrics);
+        }
+
         Result layout(Constraints limits, SceneChildMeasurer children) {
-            SceneAppearance.Palette palette = colors.get();
-            float em = palette.textStyle.logicalEm;
-            int gap = palette.source.metrics(SceneControlMetrics.Kind.PANEL).gap;
-            boolean narrow = compact.get();
-            int rail = narrow ? 0 : Math.round(em * 12), columns = narrow ? 0 : gap * 5;
-            int side = aside != null && aside.visible() ? Math.round(em * 16) : 0, sideGap = side == 0 ? 0 : gap * 5;
-            int reading = Math.max(0, limits.availableWidth - rail - columns - side - sideGap);
-            int toolbarHeight = children.measureChild(toolbar, new Constraints(limits.availableWidth, Integer.MAX_VALUE)).height;
-            int start = toolbarHeight + gap * 3;
-            int navigationHeight = narrow
-                    ? children.measureChild(navigation, new Constraints(limits.availableWidth, Integer.MAX_VALUE)).height : 0;
-            int bodyY = start + (narrow ? navigationHeight + gap * 3 : 0);
-            int bodyHeight = Math.max(Math.round(em * 10), limits.availableHeight - bodyY);
+            Metrics m = metrics.get();
+            int side = m.asideSpace(aside);
+            int reading = Math.max(0, limits.availableWidth - m.bodyX - side);
+            Constraints fullWidth = new Constraints(limits.availableWidth, Integer.MAX_VALUE);
+            int toolbarHeight = children.measureChild(toolbar, fullWidth).height;
+            int start = toolbarHeight + (m.compact ? m.sectionGap : m.sectionGap + m.gap);
+            int navigationHeight = m.compact ? children.measureChild(navigation, fullWidth).height : 0;
+            int bodyY = start + (m.compact ? navigationHeight + m.sectionGap : 0);
+            int bodyHeight = Math.max(m.minBody, limits.availableHeight - bodyY);
             List<ChildPlacements.Entry> placed = new ArrayList<>();
             place(placed, toolbar, 0, 0, limits.availableWidth, toolbarHeight);
-            // rail 与正文共用可滚动文档的内容预算，在短视口中保留可达内容范围。
-            int navHeight = narrow ? navigationHeight : Math.max(0, bodyY + bodyHeight - start);
-            int navWidth = narrow ? limits.availableWidth : rail;
-            children.measureChild(navigation, new Constraints(navWidth, navHeight));
-            place(placed, navigation, 0, start, navWidth, navHeight);
+            if (!m.compact) {
+                children.measureChild(navigation, new Constraints(m.rail, bodyHeight));
+            }
+            place(placed, navigation, 0, start, m.compact ? limits.availableWidth : m.rail,
+                    m.compact ? navigationHeight : bodyHeight);
             children.measureChild(body, new Constraints(reading, bodyHeight));
-            place(placed, body, rail + columns, bodyY, reading, bodyHeight);
+            place(placed, body, m.bodyX, bodyY, reading, bodyHeight);
             if (side > 0) {
-                int height = children.measureChild(aside, new Constraints(side, bodyHeight)).height;
-                place(placed, aside, rail + columns + reading + sideGap, bodyY, side, Math.min(height, bodyHeight));
+                int height = children.measureChild(aside, new Constraints(m.asideWidth, bodyHeight)).height;
+                place(placed, aside, limits.availableWidth - m.asideWidth, bodyY, m.asideWidth, Math.min(height, bodyHeight));
             }
             return new Result(limits.availableWidth, Math.max(limits.availableHeight, bodyY + bodyHeight), placed);
         }

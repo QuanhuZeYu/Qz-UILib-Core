@@ -54,25 +54,13 @@ public final class SceneNotice {
                                                 message.get() != null
                                                         && !message.get().title.isEmpty(),
                                         SceneNode::visible));
-        SceneNode text =
-                style.label(() -> message.get() == null ? "" : message.get().text, .86f, true)
-                        .bind(
-                                NodeBinding.value(
-                                        () ->
-                                                message.get() != null
-                                                                && message.get().kind == Kind.ERROR
-                                                        ? style.colors.get().error
-                                                        : style.colors.get().muted,
-                                        (node, color) ->
-                                                node.style(
-                                                        theme.get()
-                                                                .textStyle
-                                                                .withEm(
-                                                                        theme.get()
-                                                                                        .textStyle
-                                                                                        .logicalEm
-                                                                                * .86f)
-                                                                .withColor(color))));
+        // 提示属于界面文字。应用空字体列表时，保存反馈仍须使用与标签相同的界面字族。
+        SceneNode text = SceneLabel.create(page, () -> message.get() == null ? "" : message.get().text, () -> {
+            SceneAppearance.Palette palette = style.colors.get();
+            Message current = message.get();
+            int color = current != null && current.kind == Kind.ERROR ? palette.error : palette.muted;
+            return palette.theme(.86f, color, 0);
+        });
         SceneNode root =
                 SceneAppearance.column(5)
                         .add(title)

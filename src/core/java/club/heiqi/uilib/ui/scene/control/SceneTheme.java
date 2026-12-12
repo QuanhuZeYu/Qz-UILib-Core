@@ -51,15 +51,19 @@ public final class SceneTheme {
                 true, true, true);
     }
     public static SceneTheme light() {
-        return defaults(new TextStyle("default", 18, 0xFF20252B).withDefaultHighlightColor(0x88FFD54F),
-                0xFFF4F6F8, 0xFFE2E8EF, 0xFFD1E1F2, 0xFFB9D1EB, 0xFF71717A, 0xFFE4E6E9, 0xFF777D85,
-                0xFF20252B, 0xFFFFFFFF, 8, 8);
+        return standard(SceneColors.LIGHT, 0x88ffd54f);
     }
+
     public static SceneTheme dark() {
-        return defaults(new TextStyle("default", 18, 0xFFF1F4F8).withDefaultHighlightColor(0x887A5A16),
-                0xFF20252B, 0xFF37414D, 0xFF465C74, 0xFF294866, 0xFFA1A1AA, 0xFF30353D, 0xFF8C949F,
-                0xFFF1F4F8, 0xFF20252B, 8, 8);
+        return standard(SceneColors.DARK, 0x887a5a16);
     }
+
+    private static SceneTheme standard(SceneColors colors, int highlight) {
+        return defaults(new TextStyle("default", 18, colors.text).withDefaultHighlightColor(highlight),
+                colors.background, colors.hover, colors.selected, colors.pressed, colors.accent,
+                colors.border, colors.muted, colors.text, colors.background, 8, 8);
+    }
+
     public SceneTheme withDensity(SceneDensity value) {
         return copy(baseTextStyle, inheritedText, feedbackMotion, spatialMotion, value, controlSize);
     }

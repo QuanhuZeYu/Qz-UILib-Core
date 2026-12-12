@@ -46,6 +46,7 @@ public class SceneAppearance {
         public final SceneTheme source;
         public final boolean dark;
         public final int canvas, selected, accent, error;
+        private final SceneColors tones;
         public final club.heiqi.uilib.ui.scene.text.TextStyle textStyle;
         private final club.heiqi.uilib.ui.scene.text.TextStyle typography;
         public final int background, muted, surface, border, text, primary, onPrimary, hover;
@@ -64,17 +65,18 @@ public class SceneAppearance {
                     ((color >>> 16 & 255) * 299 + (color >>> 8 & 255) * 587 + (color & 255) * 114)
                             < 128000;
             canvas = dark ? DARK_CANVAS : LIGHT_CANVAS;
-            selected = dark ? 0xff27272a : 0xffe4e4e7;
-            accent = dark ? 0xffd4d4d8 : 0xff52525b;
-            error = dark ? 0xfff87171 : 0xffdc2626;
-            background = dark ? 0xff09090b : 0xffffffff;
-            surface = dark ? 0xff18181b : 0xfffafafa;
-            border = dark ? 0xff27272a : 0xffe4e4e7;
-            text = dark ? 0xfffafafa : 0xff18181b;
-            muted = dark ? 0xffa1a1aa : 0xff71717a;
+            tones = dark ? SceneColors.DARK : SceneColors.LIGHT;
+            selected = tones.selected;
+            accent = tones.accent;
+            error = tones.error;
+            background = tones.background;
+            surface = tones.surface;
+            border = tones.border;
+            text = tones.text;
+            muted = tones.muted;
             primary = text;
             onPrimary = background;
-            hover = dark ? 0xff27272a : 0xfff4f4f5;
+            hover = tones.hover;
         }
 
         public SceneTheme editorTheme() {
@@ -528,7 +530,10 @@ public class SceneAppearance {
         void install(SceneNode node) {
             if (fieldFrame != null)
                 node.bind(NodeBinding.value(colors, (self, value) -> fieldRadius = value.source.metrics(SceneControlMetrics.Kind.FIELD).radius));
-            if (decoration == null) motion.install(node, () -> colors.get().source.feedbackMotion, this::fill);
+            if (decoration == null) {
+                motion.install(node, () -> colors.get().source.feedbackMotion, this::fill, "control.fill",
+                        background == null ? () -> colors.get().dark != (role == Role.PRIMARY && enabled()) : null);
+            }
         }
 
         public List<ReadableSignal<?>> paintDependencies(SceneNode n) {
@@ -561,7 +566,14 @@ public class SceneAppearance {
 
         int fill(SceneNode node) {
             Palette p = colors.get();
-            boolean active = enabled();
+            if (role == Role.CARD) {
+                if (background != null) return Objects.requireNonNull(background.get(), "卡片背景");
+                return (node.background() >>> 24) == 0 ? p.background : node.background();
+            }
+            if (!enabled()) {
+                if (role == Role.PRIMARY) return p.selected;
+                return role == Role.GHOST || role == Role.ENTRY ? 0 : p.surface;
+            }
             SceneNode hit =
                     target == null || target.runtime() == null
                             ? null
@@ -574,17 +586,15 @@ public class SceneAppearance {
                 }
             boolean pressed =
                     target != null && target.runtime() != null && target.runtime().pressed(target);
-            int fill =
-                    role == Role.PRIMARY
-                            ? p.primary
-                            : role == Role.GHOST || role == Role.ENTRY ? 0 : p.background;
-            if (role == Role.CARD) {
-                if (background != null) fill = Objects.requireNonNull(background.get(), "卡片背景");
-                else if ((node.background() >>> 24) != 0) fill = node.background();
+            if (role == Role.PRIMARY) {
+                if (pressed) return p.accent;
+                return hover ? p.tones.primaryHover : p.primary;
             }
-            if (role == Role.ENTRY && selected.get()) fill = p.hover;
-            if ((hover || pressed) && active) fill = role == Role.PRIMARY ? p.muted : p.hover;
-            return active ? fill : p.surface;
+            if (role == Role.FIELD) return hover ? p.surface : p.background;
+            if (pressed) return p.tones.pressed;
+            if (role == Role.ENTRY && selected.get()) return p.selected;
+            if (hover) return p.hover;
+            return role == Role.GHOST || role == Role.ENTRY ? 0 : p.background;
         }
 
         public void paint(SceneNode n, SceneGeometryView geometry, PaintPlanBuilder paint) {
@@ -626,16 +636,18 @@ public class SceneAppearance {
                                                     : SceneControlMetrics.Kind.MODERN_BUTTON)
                             .radius;
             ScenePaintShapes.rounded(paint, e.box, e.clip, edge, radius);
-            ScenePaintShapes.rounded(
-                    paint,
-                    new LayoutBox(
-                            e.box.x + 1,
-                            e.box.y + 1,
-                            Math.max(0, e.box.width - 2),
-                            Math.max(0, e.box.height - 2)),
-                    e.clip,
-                    fill,
-                    radius - 1);
+            if (edge != fill) {
+                ScenePaintShapes.rounded(
+                        paint,
+                        new LayoutBox(
+                                e.box.x + 1,
+                                e.box.y + 1,
+                                Math.max(0, e.box.width - 2),
+                                Math.max(0, e.box.height - 2)),
+                        e.clip,
+                        fill,
+                        radius - 1);
+            }
             if (focused) SceneControlPaint.focus(paint, e.box, e.clip, p.source.focus, radius);
         }
     }

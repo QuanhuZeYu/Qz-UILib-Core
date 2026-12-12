@@ -22,13 +22,15 @@ final class SettingsStyle {
                         .control(new ThemePreview(dark, selected, ui.scale))
                         .bind(
                                 NodeBinding.value(
-                                        () -> ui.px(ui.shortWindow.get() ? 54 : 78),
+                                        () -> ui.px(ui.shortWindow.get() ? 50 : 90),
                                         (n, height) -> n.size(Size.fill(1), Size.fixed(height))));
         SceneNode mark =
                 ui.icon(SceneIconButton.Symbol.CHECK)
                         .bind(NodeBinding.value(selected, SceneNode::visible));
-        SceneNode content =
-                ui.stack(10).add(preview).add(ui.actions(ui.text(label, 14, false), mark));
+        SceneNode caption = SceneAppearance.row(0)
+                .add(ui.text(label, 13, false).size(Size.fill(1), Size.natural()))
+                .add(mark);
+        SceneNode content = ui.stack(8, 4).add(preview).add(caption);
         return ui.action(() -> label, content, choose, SceneAppearance.Role.ENTRY, selected)
                 .size(Size.fill(1), Size.natural())
                 .bind(
@@ -59,60 +61,57 @@ final class SettingsStyle {
             return new ChildPlacements(Collections.emptyList());
         }
 
-        public void paint(SceneNode n, SceneGeometryView geometry, PaintPlanBuilder paint) {
-            SceneGeometryView.Entry entry = geometry.get(n);
-            LayoutBox b = entry.box;
-            int edge = selected.get() ? Math.max(1, Math.round(2 * scale.get())) : 1;
-            ScenePaintShapes.rounded(
-                    paint, b, entry.clip, selected.get() ? colors.text : colors.border, 6);
-            rect(
-                    paint,
-                    entry,
-                    b.x + edge,
-                    b.y + edge,
-                    b.width - edge * 2,
-                    b.height - edge * 2,
-                    colors.background);
-            int inset = Math.max(4, b.height / 9),
-                    rail = Math.max(8, b.width / 5),
-                    start = b.x + rail + inset * 2;
-            rect(
-                    paint,
-                    entry,
-                    b.x + inset,
-                    b.y + inset,
-                    rail,
-                    b.height - inset * 2,
-                    colors.surface);
-            rect(
-                    paint,
-                    entry,
-                    start,
-                    b.y + inset,
-                    Math.max(0, b.width - rail - inset * 4),
-                    Math.max(2, b.height / 10),
-                    colors.muted);
-            for (int row = 0; row < 2; row++)
-                rect(
-                        paint,
-                        entry,
-                        start,
-                        b.y + b.height / 3 + row * b.height / 4,
-                        Math.max(0, b.width - rail - inset * 4),
-                        Math.max(3, b.height / 6),
-                        colors.surface);
+        private LayoutBox bounds, clip;
+        private List<PaintCommand> commands = Collections.emptyList();
+        private boolean active;
+        private int radius;
+
+        @Override public void preparePaint(SceneNode node, SceneGeometryView geometry, SceneTextMeasurer text, long revision) {
+            SceneGeometryView.Entry entry = geometry.get(node);
+            int nextRadius = Math.round(SceneAppearance.CONTROL_RADIUS * scale.get());
+            if (bounds == entry.box && clip == entry.clip && active == selected.get() && radius == nextRadius) return;
+            bounds = entry.box;
+            clip = entry.clip;
+            active = selected.get();
+            radius = nextRadius;
+            PaintPlanBuilder plan = new PaintPlanBuilder();
+            drawPreview(plan);
+            commands = plan.build().commands();
         }
 
-        private static void rect(
-                PaintPlanBuilder p,
-                SceneGeometryView.Entry e,
-                int x,
-                int y,
-                int w,
-                int h,
-                int color) {
-            ScenePaintShapes.rounded(
-                    p, new LayoutBox(x, y, Math.max(0, w), Math.max(0, h)), e.clip, color, 3);
+        @Override public void paint(SceneNode node, SceneGeometryView geometry, PaintPlanBuilder paint) {
+            for (int i = 0; i < commands.size(); i++) paint.add(commands.get(i));
+        }
+
+        /** 小样只用目标主题本身的颜色，示意导航、标题、字段和主操作的真实层级。 */
+        private void drawPreview(PaintPlanBuilder plan) {
+            int w = bounds.width;
+            int h = bounds.height;
+            int edge = active ? Math.max(1, radius / 4) : 1;
+            ScenePaintShapes.rounded(plan, bounds, clip, active ? colors.text : colors.border, radius);
+            rect(plan, edge, edge, w - edge * 2, h - edge * 2, colors.background, radius - edge);
+            int unit = Math.min(w / 18, h / 10);
+            if (unit <= edge) return;
+
+            int rail = w / 4;
+            int line = unit / 2;
+            rect(plan, unit, unit, rail, h - unit * 2, colors.surface, line);
+            rect(plan, unit * 2, unit * 2, rail / 2, line, colors.text, line);
+            rect(plan, unit * 2, unit * 4, rail - unit * 2, line, colors.border, line);
+            rect(plan, unit * 2, unit * 6, rail / 2, line, colors.border, line);
+
+            int start = rail + unit * 3;
+            int body = w - start - unit * 2;
+            rect(plan, start, unit * 2, body / 3, unit, colors.text, line);
+            rect(plan, start, unit * 4, body * 3 / 4, line, colors.muted, line);
+            rect(plan, start, unit * 5, body / 2, line, colors.border, line);
+            rect(plan, start, h - unit * 3, body / 4, unit * 2, colors.primary, line);
+        }
+
+        private void rect(PaintPlanBuilder plan, int x, int y, int width, int height, int color, int rounding) {
+            if (width <= 0 || height <= 0) return;
+            LayoutBox box = new LayoutBox(bounds.x + x, bounds.y + y, width, height);
+            ScenePaintShapes.rounded(plan, box, clip, color, rounding);
         }
     }
 }

@@ -10,6 +10,7 @@ import club.heiqi.uilib.ui.scene.motion.ScrollMotionOptions;
 import club.heiqi.uilib.ui.scene.text.FontStyle;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
 import java.util.*;
 import java.util.function.Function;
 
@@ -115,9 +116,10 @@ public final class SettingsTemplate implements ScenePage {
         SceneAppearance ui = new SceneAppearance(context, theme == null ? context.theme() : theme);
         SettingsMotion motion = new SettingsMotion(ui.colors);
         ReadableSignal<SceneTheme> editorTheme = () -> ui.colors.get().editorTheme();
-        ReadableSignal<Integer> gap = () -> ui.colors.get().source.metrics(SceneControlMetrics.Kind.PANEL).gap;
-        ReadableSignal<Boolean> compact = () -> context.viewportWidth().get()
-                < Math.round(ui.colors.get().textStyle.logicalEm * 48) + gap.get() * 6;
+        ReadableSignal<SettingsLayout.Metrics> metrics = context.domain().computed(ui.scope, () ->
+                new SettingsLayout.Metrics(ui.colors.get(), context.viewportWidth().get(), context.viewportHeight().get()));
+        ReadableSignal<Integer> gap = () -> metrics.get().gap;
+        ReadableSignal<Boolean> compact = () -> metrics.get().compact;
         SettingsNavigation navigator = navigation == null ? new SettingsNavigation(context.domain()) : navigation;
         List<String> sectionIds = new ArrayList<>();
         for (Section section : sections) {
@@ -125,9 +127,10 @@ public final class SettingsTemplate implements ScenePage {
         }
         navigator.initialize(context, sectionIds);
         ReadableSignal<String> selected = navigator.selected();
-        ReadableSignal<Integer> gutter = () -> gap.get() + ui.colors.get().source
-                .metrics(SceneControlMetrics.Kind.SCROLLBAR).scrollbarThickness;
-        SceneNode content = column(gap, 3);
+        ReadableSignal<Integer> gutter = () -> metrics.get().gutter;
+        ReadableSignal<Section> sectionInfo = context.domain().computed(ui.scope, () -> current(selected.get()));
+        SceneNode content = column(() -> metrics.get().sectionGap, 1)
+                .add(sectionHeader(ui, sectionInfo, metrics));
         SceneScrollArea.Area scrolling = SceneScrollArea.create(context, inset(content, gutter),
                 () -> new SceneScrollArea.Options().autoHide(false)
                         .motion(new ScrollMotionOptions(motion.spatial.get()).maximumDisplacement(24))
@@ -141,10 +144,7 @@ public final class SettingsTemplate implements ScenePage {
         // 面板只构造一次；分类动效只结束输入资格，外部草稿及原编辑身份持续保留。
         for (Section section : sections) {
             ReadableSignal<Boolean> active = () -> selected.get().equals(section.id);
-            SceneNode entry = SceneAppearance.row(0)
-                    .bind(NodeBinding.value(gap, SceneNode::gap))
-                    .add(ui.icon(section.icon))
-                    .add(ui.label(section::navigationTitle, .95f, false).size(Size.fill(1), Size.natural()));
+            SceneNode entry = navigationEntry(ui, section, active, gap);
             rail.add(ui.action(section.title, entry, () -> navigate.accept(section.id), SceneAppearance.Role.ENTRY, active)
                     .size(Size.fill(1), Size.natural()));
             options.add(new SceneSelect.Option<>(section.id, section::navigationTitle));
@@ -155,33 +155,23 @@ public final class SettingsTemplate implements ScenePage {
         }
         SceneNode selector = SceneSelect.create(context, () -> options, selected, navigate, sectionLabel, () -> ui.colors.get().source, false)
                 .size(Size.fill(1), Size.natural());
-        SceneNode compactNavigation = ui.field(selector).bind(NodeBinding.value(compact, SceneNode::visible));
+        SceneNode compactNavigation = inset(ui.field(selector), gutter)
+                .bind(NodeBinding.value(compact, SceneNode::visible));
         SceneNode navigation = column(gap, 0).add(rail).add(compactNavigation)
                 .bind(NodeBinding.value(compact,
                         (n, value) -> n.size(Size.fill(1), value ? Size.natural() : Size.fill(1))));
         SceneNode brand = SceneAppearance.row(0).bind(NodeBinding.value(gap, SceneNode::gap))
-                .add(ui.icon(SceneIconButton.Symbol.SLIDERS))
-                .add(heading(ui, title, 1, 600).size(Size.fill(1), Size.natural()));
+                .add(ui.icon(SceneIconButton.Symbol.SLIDERS)
+                        .bind(NodeBinding.value(compact, (node, value) -> node.visible(!value))))
+                .add(heading(ui, title, 1.05f, 600).size(Size.fill(1), Size.natural()));
         SceneNode header = SceneAppearance.row(0).bind(NodeBinding.value(gap, SceneNode::gap)).add(brand);
-        for (HeaderAction action : headerActions)
+        for (HeaderAction action : headerActions) {
             header.add(ui.action(action.label, action.icon, action.command, SceneAppearance.Role.GHOST));
+        }
         header.add(ui.action(closeLabel, SceneIconButton.Symbol.CLOSE, () -> close.run(), SceneAppearance.Role.GHOST));
-        SceneNode toolbar = column(gap, 2)
-                .add(header)
-                .add(ui.line());
-        ReadableSignal<String> currentTitle = () -> current(selected.get()) == null ? "" : current(selected.get()).title.get();
-        ReadableSignal<String> currentDescription = () -> {
-            Section section = current(selected.get());
-            return section == null || section.description.get().isEmpty() ? description.get() : section.description.get();
-        };
-        SceneNode sectionHeader = column(gap, 1)
-                .add(heading(ui, currentTitle, 1.45f, 600))
-                .add(ui.label(currentDescription, .92f, true)
-                        .bind(NodeBinding.value(() -> !currentDescription.get().isEmpty(), SceneNode::visible)))
-                .add(ui.line())
-                .add(new SceneNode().bind(NodeBinding.value(gap,
-                        (node, value) -> node.size(Size.fill(1), Size.fixed(value)))));
-        SceneNode body = SceneLayouts.frame(inset(sectionHeader, gutter), scrolling.node(), new SceneNode().size(Size.fill(1), Size.fixed(0)));
+        SceneNode toolbar = column(gap, 1)
+                .add(inset(header, () -> compact.get() ? gutter.get() : 0))
+                .add(ui.line().bind(NodeBinding.value(compact, (node, value) -> node.visible(!value))));
         SceneNode buttons = SceneLayouts.wrap(gap).size(Size.natural(), Size.natural());
         // 只安排视觉主次；各按钮仍执行业务提供的同一 SceneCommand。
         for (boolean primary : new boolean[] {false, true})
@@ -192,15 +182,62 @@ public final class SettingsTemplate implements ScenePage {
         if (feedback != null) status.add(Objects.requireNonNull(feedback.apply(context), "操作反馈"));
         status.add(motion.reveal(ui.label(notice, .9f, true), () -> !notice.get().isEmpty()));
         SceneNode operations = SceneLayouts.split(status, buttons,
-                () -> new SceneLayouts.SplitOptions(Math.round(ui.colors.get().textStyle.logicalEm * 10), gap.get() * 2));
-        SceneNode footer = column(gap, 0).add(inset(column(gap, 2).add(ui.line()).add(operations), gutter))
+                () -> new SceneLayouts.SplitOptions(Math.round(ui.colors.get().textStyle.logicalEm * 9), metrics.get().sectionGap));
+        SceneNode footer = column(gap, 0)
+                .add(inset(column(() -> metrics.get().sectionGap, 1).add(ui.line()).add(operations), gutter))
                 .clip(true).scrollable(true);
         SceneNode supplement = aside == null ? null : Objects.requireNonNull(aside.apply(context), "辅助说明");
-        return SettingsLayout.template(ui.colors, compact, toolbar, navigation, body, footer, supplement)
+        return SettingsLayout.template(metrics, toolbar, navigation, scrolling.node(), footer, supplement)
                 .bind(navigator.bind(SceneScrollViewport.of(context, viewport), panels))
-                .bind(NodeBinding.value(ui.colors, (n, palette) -> n.background(palette.canvas)))
-                .onEscape(() -> { close.run(); return true; })
+                .bind(NodeBinding.value(ui.colors, (n, palette) -> n.background(palette.background)))
+                .onEscape(() -> {
+                    close.run();
+                    return true;
+                })
                 .own(ui.scope);
+    }
+
+    private static SceneNode navigationEntry(SceneAppearance ui, Section section,
+            ReadableSignal<Boolean> active, ReadableSignal<Integer> gap) {
+        SceneNode name = ui.ellipsis(section.title, .95f, false)
+                .size(Size.fill(1), Size.natural())
+                .bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(section.navigationTitle()).build()))
+                .bind(NodeBinding.value(() -> {
+                    SceneAppearance.Palette p = ui.colors.get();
+                    boolean chosen = active.get();
+                    return p.textStyle.withEm(p.textStyle.logicalEm * .95f)
+                            .withColor(chosen ? p.text : p.accent)
+                            .withFontStyle(new FontStyle(chosen ? 600 : 400, p.textStyle.fontStyle.posture));
+                }, SceneNode::style));
+        SceneNode note = ui.label(section.annotation, .8f, true)
+                .bind(NodeBinding.semantics(() -> SceneSemantics.builder().excluded(true).build()))
+                .bind(NodeBinding.value(() -> !section.annotation.get().isEmpty(), SceneNode::visible));
+        return SceneAppearance.row(0)
+                .bind(NodeBinding.value(gap, SceneNode::gap))
+                .add(ui.icon(section.icon))
+                .add(name)
+                .add(note);
+    }
+
+    /** 宽屏显示章节标题，窄屏由分类选择器承担。说明随正文滚动，避免长文案挤掉编辑区域。 */
+    private SceneNode sectionHeader(SceneAppearance ui, ReadableSignal<Section> section,
+            ReadableSignal<SettingsLayout.Metrics> metrics) {
+        ReadableSignal<String> name = () -> section.get() == null ? "" : section.get().title.get();
+        ReadableSignal<String> help = () -> {
+            Section active = section.get();
+            String text = active == null ? "" : active.description.get();
+            return text.isEmpty() ? description.get() : text;
+        };
+        ReadableSignal<Boolean> showTitle = () -> !metrics.get().compact && !name.get().isEmpty();
+        ReadableSignal<Boolean> showHelp = () -> !metrics.get().shortWindow && !help.get().isEmpty();
+        SceneNode intro = SceneAppearance.column(0)
+                .bind(NodeBinding.value(() -> metrics.get().gap / 2, SceneNode::gap))
+                .add(heading(ui, name, 1.4f, 600).bind(NodeBinding.value(showTitle, SceneNode::visible)))
+                .add(ui.label(help, .9f, true).bind(NodeBinding.value(showHelp, SceneNode::visible)));
+        return column(() -> metrics.get().sectionGap, 1)
+                .add(intro)
+                .add(ui.line().bind(NodeBinding.value(showTitle, SceneNode::visible)))
+                .bind(NodeBinding.value(() -> showTitle.get() || showHelp.get(), SceneNode::visible));
     }
 
     private Section current(String id) {

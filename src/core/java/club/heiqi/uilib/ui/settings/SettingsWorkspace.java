@@ -13,9 +13,9 @@ import java.util.*;
 /** 组合分类、共同操作与关闭意图，业务状态由共享模型及字体编辑器维护。 */
 final class SettingsWorkspace {
     private enum Section {
-        APPEARANCE("外观", "设置工作区主题、字体回退顺序与文字样本。", SceneIconButton.Symbol.SLIDERS),
-        INTERACTION("交互", "设置当前应用的滚轮距离。", SceneIconButton.Symbol.SLIDERS),
-        PERFORMANCE("性能", "管理当前运行的绘制性能选项。", SceneIconButton.Symbol.SLIDERS),
+        APPEARANCE("外观", "选择界面主题，调整字体顺序并预览文字效果。", SceneIconButton.Symbol.THEME),
+        INTERACTION("交互", "调整每次滚动的距离。", SceneIconButton.Symbol.SORT),
+        PERFORMANCE("性能", "调整当前应用的绘制方式。", SceneIconButton.Symbol.SLIDERS),
         MINECRAFT("Minecraft 接入", "管理原版文字与 UILib 字体服务的接入。", SceneIconButton.Symbol.MONITOR),
         FILE("配置文件", "查看当前配置来源，显式保存或重新加载。", SceneIconButton.Symbol.FILE);
         final String title, description;
@@ -141,11 +141,12 @@ final class SettingsWorkspace {
     }
 
     private SceneNode status() {
-        return ui.stack(5)
+        SceneNode summary = ui.stack(2)
                 .add(ui.text(this::stage, 14, false))
-                .add(ui.text(this::stageDescription, 12, true))
-                .add(notices())
-                .add(operationFeedback());
+                .add(ui.text(this::stageDescription, 12, true)
+                        .bind(NodeBinding.value(() -> !ui.shortWindow.get()
+                                && ui.context.viewportWidth().get() >= ui.px(600), SceneNode::visible)));
+        return ui.stack(0).add(summary).add(notices()).add(operationFeedback());
     }
 
     private String stage() {
@@ -156,8 +157,8 @@ final class SettingsWorkspace {
 
     private String stageDescription() {
         if (ui.configuration.persisting().get()) return "文件操作在后台进行，可以继续编辑。";
-        if (ui.model.dirty().get()) return ui.changes() + " · 先应用更改，才能保存到文件";
-        return ui.model.unsaved().get() ? "当前运行使用新值；保存后写入文件。" : "当前运行与最近读取或保存的值一致。";
+        if (ui.model.dirty().get()) return ui.changes() + " · 应用后可保存";
+        return ui.model.unsaved().get() ? "保存后，下次启动沿用这些设置。" : "当前设置与文件一致。";
     }
 
     private SceneNode operationFeedback() {
@@ -215,7 +216,7 @@ final class SettingsWorkspace {
                                                 () ->
                                                         ui.model.dirty().get()
                                                                 ? ui.changes()
-                                                                : "暂无未应用的更改",
+                                                                : "暂无更改",
                                                 13,
                                                 true))
                                 .add(
@@ -227,7 +228,7 @@ final class SettingsWorkspace {
                                                                         ui.configuration
                                                                                 .current()
                                                                                 .candidates())))
-                                .add(ui.text("应用后更新当前运行\n保存后写入文件", 12, true)),
+                                .add(ui.text("应用后生效，保存后写入文件。", 12, true)),
                         8)
                 .clip(true)
                 .bind(
