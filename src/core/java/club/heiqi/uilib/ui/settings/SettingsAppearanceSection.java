@@ -47,12 +47,12 @@ final class SettingsAppearanceSection {
     private SceneNode sample() {
         SceneEditState sample = new SceneEditState(ui.context.domain(), SAMPLE, SceneEditState.Mode.MULTI_LINE);
         ReadableSignal<SceneTheme> theme = () -> ui.colors.get().editorTheme().withTextStyle(
-                new TextStyle("default", ui.px(18), ui.colors.get().text));
+                new TextStyle("default", ui.colors.get().textStyle.size, ui.colors.get().text));
         SceneNode editor = SceneTextArea.create(ui.context, sample, theme, () -> false,
                         s -> sample.accept(s, s.text), SceneTextField.SubmitPolicy.CONFIRM,
                         () -> SceneTextArea.TabMode.NAVIGATE, false)
                 .bind(NodeBinding.value(ui.scale,
-                        (n, scale) -> n.size(Size.fill(1), Size.fixed(Math.round(100 * scale)))));
+                        (n, scale) -> n.size(Size.fill(1), Size.fixed(Math.round(88 * scale)))));
         SceneNode field = ui.field(editor),
                 unavailable = ui.text("未配置生效字体来源，当前没有可用的文字样本。", 14, true);
         ui.context.own(field::destroy);

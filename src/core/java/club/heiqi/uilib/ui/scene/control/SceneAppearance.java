@@ -43,6 +43,8 @@ public class SceneAppearance {
     }
 
     public static final class Palette {
+        // 字段表面另有底部滚动条槽，编辑区与弹层使用相同内距。
+        private static final int EDITOR_PADDING = 6;
         public final SceneTheme source;
         public final boolean dark;
         public final int canvas, selected, accent, error;
@@ -52,7 +54,7 @@ public class SceneAppearance {
         public final int background, muted, surface, border, text, primary, onPrimary, hover;
 
         public Palette(boolean dark) {
-            this(dark ? SceneTheme.dark() : SceneTheme.light());
+            this(SceneTheme.page(dark));
         }
 
         public Palette(SceneTheme source) {
@@ -91,7 +93,7 @@ public class SceneAppearance {
                     muted,
                     primary,
                     onPrimary,
-                    CONTROL_PADDING,
+                    EDITOR_PADDING,
                     8,
                     true);
         }
@@ -99,7 +101,7 @@ public class SceneAppearance {
         /** 弹出列表从完整主题派生独立表面，触发器单独控制框饰。 */
         SceneTheme popupTheme() {
             return source.appearance(typography.withColor(text), background, 0, hover, selected,
-                    muted, border, muted, primary, onPrimary, CONTROL_PADDING, 8, true);
+                    muted, border, muted, primary, onPrimary, EDITOR_PADDING, 8, true);
         }
 
         public SceneTheme theme(float scale, int color, int padding) {
@@ -107,7 +109,7 @@ public class SceneAppearance {
         }
 
         SceneTheme actionTheme(Role role) {
-            return mappedTheme(1, role == Role.PRIMARY ? onPrimary : text, 9, true);
+            return mappedTheme(1, role == Role.PRIMARY ? onPrimary : text, 7, true);
         }
 
         private SceneTheme mappedTheme(
@@ -195,7 +197,7 @@ public class SceneAppearance {
                         page, () -> symbol, () -> colors.get().theme(1, colors.get().muted, 0))
                 .bind(
                         NodeBinding.value(
-                                () -> Math.round(colors.get().source.textStyle.logicalEm * 1.25f),
+                                () -> colors.get().source.metrics(SceneControlMetrics.Kind.SYMBOL).iconSize,
                                 (n, s) -> n.size(Size.fixed(s), Size.fixed(s))));
     }
 

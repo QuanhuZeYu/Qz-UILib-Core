@@ -67,7 +67,7 @@ public final class SceneField {
                         palette.textStyle.withColor(palette.text).withFontStyle(
                                 new FontStyle(600, palette.textStyle.fontStyle.posture)))));
         SceneNode help =
-                style.label(() -> labels.get().description, .86f, true)
+                style.label(() -> labels.get().description, .875f, true)
                         .bind(
                                 NodeBinding.value(
                                         () -> !labels.get().description.isEmpty(),

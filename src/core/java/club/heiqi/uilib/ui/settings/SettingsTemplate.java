@@ -163,7 +163,7 @@ public final class SettingsTemplate implements ScenePage {
         SceneNode brand = SceneAppearance.row(0).bind(NodeBinding.value(gap, SceneNode::gap))
                 .add(ui.icon(SceneIconButton.Symbol.SLIDERS)
                         .bind(NodeBinding.value(compact, (node, value) -> node.visible(!value))))
-                .add(heading(ui, title, 1.05f, 600).size(Size.fill(1), Size.natural()));
+                .add(heading(ui, title, 1.125f, 600).size(Size.fill(1), Size.natural()));
         SceneNode header = SceneAppearance.row(0).bind(NodeBinding.value(gap, SceneNode::gap)).add(brand);
         for (HeaderAction action : headerActions) {
             header.add(ui.action(action.label, action.icon, action.command, SceneAppearance.Role.GHOST));
@@ -180,7 +180,7 @@ public final class SettingsTemplate implements ScenePage {
                         primary ? SceneAppearance.Role.PRIMARY : SceneAppearance.Role.OUTLINE));
         SceneNode status = column(gap, 1);
         if (feedback != null) status.add(Objects.requireNonNull(feedback.apply(context), "操作反馈"));
-        status.add(motion.reveal(ui.label(notice, .9f, true), () -> !notice.get().isEmpty()));
+        status.add(motion.reveal(ui.label(notice, .875f, true), () -> !notice.get().isEmpty()));
         SceneNode operations = SceneLayouts.split(status, buttons,
                 () -> new SceneLayouts.SplitOptions(Math.round(ui.colors.get().textStyle.logicalEm * 9), metrics.get().sectionGap));
         SceneNode footer = column(gap, 0)
@@ -199,13 +199,13 @@ public final class SettingsTemplate implements ScenePage {
 
     private static SceneNode navigationEntry(SceneAppearance ui, Section section,
             ReadableSignal<Boolean> active, ReadableSignal<Integer> gap) {
-        SceneNode name = ui.ellipsis(section.title, .95f, false)
+        SceneNode name = ui.ellipsis(section.title, .9375f, false)
                 .size(Size.fill(1), Size.natural())
                 .bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(section.navigationTitle()).build()))
                 .bind(NodeBinding.value(() -> {
                     SceneAppearance.Palette p = ui.colors.get();
                     boolean chosen = active.get();
-                    return p.textStyle.withEm(p.textStyle.logicalEm * .95f)
+                    return p.textStyle.withEm(p.textStyle.logicalEm * .9375f)
                             .withColor(chosen ? p.text : p.accent)
                             .withFontStyle(new FontStyle(chosen ? 600 : 400, p.textStyle.fontStyle.posture));
                 }, SceneNode::style));
@@ -232,8 +232,8 @@ public final class SettingsTemplate implements ScenePage {
         ReadableSignal<Boolean> showHelp = () -> !metrics.get().shortWindow && !help.get().isEmpty();
         SceneNode intro = SceneAppearance.column(0)
                 .bind(NodeBinding.value(() -> metrics.get().gap / 2, SceneNode::gap))
-                .add(heading(ui, name, 1.4f, 600).bind(NodeBinding.value(showTitle, SceneNode::visible)))
-                .add(ui.label(help, .9f, true).bind(NodeBinding.value(showHelp, SceneNode::visible)));
+                .add(heading(ui, name, 1.5f, 600).bind(NodeBinding.value(showTitle, SceneNode::visible)))
+                .add(ui.label(help, .875f, true).bind(NodeBinding.value(showHelp, SceneNode::visible)));
         return column(() -> metrics.get().sectionGap, 1)
                 .add(intro)
                 .add(ui.line().bind(NodeBinding.value(showTitle, SceneNode::visible)))

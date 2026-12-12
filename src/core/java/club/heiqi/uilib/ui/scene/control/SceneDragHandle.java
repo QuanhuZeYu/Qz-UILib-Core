@@ -13,9 +13,11 @@ import club.heiqi.uilib.ui.scene.text.SceneTextMeasurer;
 
 /** 标准拖动把手：图形和留白共同占位，输入所有权仍归声明它的拖动或排序控件。 */
 public final class SceneDragHandle extends SceneSymbolControl {
+    private static final int MINIMUM_SIZE = 40;
     private ReadableSignal<Integer> minimum;
     private SceneDragHandle(ReadableSignal<SceneTheme> theme) {
-        super(theme, false); minimum = () -> theme.get().spacing(44);
+        super(theme, false);
+        minimum = () -> theme.get().spacing(MINIMUM_SIZE);
     }
 
     public static SceneNode create(ReadableSignal<SceneTheme> theme) {
@@ -23,12 +25,12 @@ public final class SceneDragHandle extends SceneSymbolControl {
         return new SceneNode().control(control).size(Size.natural(), Size.natural())
                 .bind((runtime, node, owner) -> {
                     // 按实际最小尺寸变化发布，过滤主题纯配色失效。
-                    club.heiqi.uilib.ui.reactive.Signal<Integer> minimum = runtime.domain().signal(theme.get().spacing(44));
+                    club.heiqi.uilib.ui.reactive.Signal<Integer> minimum = runtime.domain().signal(theme.get().spacing(MINIMUM_SIZE));
                     control.minimum = minimum;
                     return NodeBinding.value(theme, (SceneNode self, SceneTheme value) -> {
                         SceneControlMetrics metrics = value.metrics(SceneControlMetrics.Kind.SYMBOL);
                         self.defaultStyle(metrics.textStyle).defaultPadding(metrics.padding);
-                        minimum.set(value.spacing(44));
+                        minimum.set(value.spacing(MINIMUM_SIZE));
                     }).activate(runtime, node, owner);
                 });
     }
@@ -39,7 +41,7 @@ public final class SceneDragHandle extends SceneSymbolControl {
 
     @Override public MeasuredSize measure(SceneNode node, Constraints limits, SceneTextMeasurer text) {
         // 热区使用主题密度与控件大小共同决定的布局盒，并遵守当前裁剪。
-        int side = Math.max(symbolSize(node), theme.get().spacing(44) - node.padding() * 2);
+        int side = Math.max(symbolSize(node), minimum.get() - node.padding() * 2);
         return new MeasuredSize(side, side);
     }
 

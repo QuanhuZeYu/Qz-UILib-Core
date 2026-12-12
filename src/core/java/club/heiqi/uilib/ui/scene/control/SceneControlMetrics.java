@@ -23,22 +23,22 @@ public final class SceneControlMetrics {
                 : kind == Kind.TOOLTIP ? Math.max(theme.spacing(4), Math.round(em * .4f)) : theme.padding;
         gap = kind == Kind.TOOLTIP ? Math.max(theme.spacing(2), padding / 2) : theme.gap;
         iconGap = gap;
-        iconSize = kind == Kind.SYMBOL ? Math.max(1, (int)Math.ceil(em * 1.15f)) : Math.max(1, Math.round(em * 1.2f));
+        iconSize = Math.max(1, Math.round(kind == Kind.SYMBOL ? em * 1.125f : em));
         radius = kind == Kind.CARD || kind == Kind.PANEL ? theme.spacing(12)
                 : kind == Kind.MODERN_BUTTON || kind == Kind.FIELD || kind == Kind.TOOLTIP ? theme.spacing(8)
                 : kind == Kind.POPUP ? Math.max(1, padding) : kind == Kind.SCROLLBAR ? theme.spacing(3) : 0;
         sliderWidth = Math.round(em * 10);
         sliderHeight = Math.max(theme.spacing(28), Math.round(em * 2));
-        sliderInset = Math.max(theme.spacing(5), Math.round(em * .45f));
-        sliderThickness = Math.max(theme.spacing(3), Math.round(em * .3f));
-        sliderThumbRadius = Math.max(theme.spacing(5), Math.round(em * .4f));
+        sliderThickness = Math.max(theme.spacing(3), Math.round(em * .25f));
+        sliderThumbRadius = Math.max(theme.spacing(5), Math.round(em * .5f));
+        sliderInset = sliderThumbRadius;
         scrollbarThickness = Math.max(1, theme.spacing(11));
         scrollbarMinimumThumb = Math.max(1, theme.spacing(25));
         scrollbarInset = theme.spacing(2);
-        treeIndent = Math.max(1, Math.round(em * 1.25f));
+        treeIndent = Math.max(1, Math.round(em));
         treeMarkerSlot = Math.max(1, Math.round(em * 2));
-        rowHeightEstimate = kind == Kind.POPUP ? Math.max(1, Math.round(em * 1.4f) + padding * 2)
-                : Math.max(1, Math.round(em * 3));
+        rowHeightEstimate = kind == Kind.POPUP ? Math.max(1, Math.round(em * 1.5f) + padding * 2)
+                : Math.max(1, Math.round(em * 2.5f));
         popupWidth = Math.max(1, Math.round(em * 18));
     }
     public Object layoutKey() {

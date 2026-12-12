@@ -107,7 +107,8 @@ public final class SceneSearchField {
                                                                 .textStyle
                                                                 .withColor(
                                                                         style.colors.get().muted)))
-                        .padding(8));
+                        .bind(NodeBinding.value(theme, (node, value) ->
+                                node.defaultPadding(value.spacing(8)))));
         row.add(editor);
         row.add(
                 SceneIconButton.create(

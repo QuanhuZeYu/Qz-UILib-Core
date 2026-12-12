@@ -5,5 +5,7 @@ public enum ThemeMode {
     LIGHT, DARK;
 
     public boolean isDark() { return this == DARK; }
-    public SceneTheme sceneTheme() { return isDark() ? SceneTheme.dark() : SceneTheme.light(); }
+    public SceneTheme sceneTheme() {
+        return SceneTheme.page(isDark());
+    }
 }

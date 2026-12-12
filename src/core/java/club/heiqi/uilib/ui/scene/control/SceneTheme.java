@@ -50,16 +50,23 @@ public final class SceneTheme {
                 padding, gap, DEFAULT_FEEDBACK, DEFAULT_SPATIAL, SceneDensity.COMFORTABLE, SceneControlSize.REGULAR,
                 true, true, true);
     }
+    /** 显式选择的标准预设保留原有字号；未指定主题的页面由 ThemeMode 提供基准。 */
     public static SceneTheme light() {
-        return standard(SceneColors.LIGHT, 0x88ffd54f);
+        return standard(false, 18);
     }
 
     public static SceneTheme dark() {
-        return standard(SceneColors.DARK, 0x887a5a16);
+        return standard(true, 18);
     }
 
-    private static SceneTheme standard(SceneColors colors, int highlight) {
-        return defaults(new TextStyle("default", 18, colors.text).withDefaultHighlightColor(highlight),
+    static SceneTheme page(boolean dark) {
+        return standard(dark, 16);
+    }
+
+    private static SceneTheme standard(boolean dark, int em) {
+        SceneColors colors = dark ? SceneColors.DARK : SceneColors.LIGHT;
+        int highlight = dark ? 0x887a5a16 : 0x88ffd54f;
+        return defaults(new TextStyle("default", em, colors.text).withDefaultHighlightColor(highlight),
                 colors.background, colors.hover, colors.selected, colors.pressed, colors.accent,
                 colors.border, colors.muted, colors.text, colors.background, 8, 8);
     }

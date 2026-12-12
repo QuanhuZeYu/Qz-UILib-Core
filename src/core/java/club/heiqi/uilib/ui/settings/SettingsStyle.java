@@ -22,7 +22,7 @@ final class SettingsStyle {
                         .control(new ThemePreview(dark, selected, ui.scale))
                         .bind(
                                 NodeBinding.value(
-                                        () -> ui.px(ui.shortWindow.get() ? 50 : 80),
+                                        () -> ui.px(ui.shortWindow.get() ? 48 : 72),
                                         (n, height) -> n.size(Size.fill(1), Size.fixed(height))));
         SceneNode mark =
                 ui.icon(SceneIconButton.Symbol.CHECK)

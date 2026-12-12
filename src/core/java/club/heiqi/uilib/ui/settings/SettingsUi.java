@@ -33,11 +33,9 @@ final class SettingsUi extends SceneAppearance {
         this.context = context;
         this.configuration = configuration;
         this.model = model;
-        scale =
-                context.domain()
-                        .computed(scope, () -> context.theme().get().textStyle.logicalEm / 18f);
-        shortWindow =
-                context.domain().computed(scope, () -> context.viewportHeight().get() < px(560));
+        scale = context.domain().computed(scope, () -> colors.get().textStyle.logicalEm / 16f);
+        shortWindow = context.domain().computed(scope, () -> SettingsLayout.Metrics.shortWindow(
+                colors.get().textStyle.logicalEm, context.viewportHeight().get()));
         motion = new SettingsMotion(colors);
         fields = new SettingsFields(context, () -> colors.get().source);
     }

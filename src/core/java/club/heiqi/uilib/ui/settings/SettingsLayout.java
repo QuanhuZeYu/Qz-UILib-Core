@@ -23,16 +23,20 @@ final class SettingsLayout {
         Metrics(SceneAppearance.Palette palette, int width, int height) {
             float em = palette.textStyle.logicalEm;
             gap = palette.source.gap;
-            compact = width < Math.round(em * 48) + gap * 6;
-            shortWindow = height < Math.round(em * 32);
+            compact = width < Math.round(em * 52) + gap * 6;
+            shortWindow = shortWindow(em, height);
             gutter = palette.source.metrics(SceneControlMetrics.Kind.SCROLLBAR).scrollbarThickness + gap / 2;
             margin = compact ? gap : Math.max(gap * 2, Math.round(em * 1.5f));
             sectionGap = Math.round(gap * (shortWindow ? .75f : 1.5f));
             rail = compact ? 0 : Math.round(em * 12);
             bodyX = compact ? 0 : rail + gap * 2;
-            maxReading = Math.round(em * 42);
+            maxReading = Math.round(em * 46);
             asideWidth = Math.round(em * 14);
             minBody = Math.round(em * 6);
+        }
+
+        static boolean shortWindow(float em, int height) {
+            return height < Math.round(em * 35);
         }
 
         int asideSpace(SceneNode aside) {
