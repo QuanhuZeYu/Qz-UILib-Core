@@ -22,7 +22,7 @@ final class SettingsStyle {
                         .control(new ThemePreview(dark, selected, ui.scale))
                         .bind(
                                 NodeBinding.value(
-                                        () -> ui.px(ui.shortWindow.get() ? 50 : 90),
+                                        () -> ui.px(ui.shortWindow.get() ? 50 : 80),
                                         (n, height) -> n.size(Size.fill(1), Size.fixed(height))));
         SceneNode mark =
                 ui.icon(SceneIconButton.Symbol.CHECK)
@@ -30,7 +30,7 @@ final class SettingsStyle {
         SceneNode caption = SceneAppearance.row(0)
                 .add(ui.text(label, 13, false).size(Size.fill(1), Size.natural()))
                 .add(mark);
-        SceneNode content = ui.stack(8, 4).add(preview).add(caption);
+        SceneNode content = ui.stack(6, 4).add(preview).add(caption);
         return ui.action(() -> label, content, choose, SceneAppearance.Role.ENTRY, selected)
                 .size(Size.fill(1), Size.natural())
                 .bind(

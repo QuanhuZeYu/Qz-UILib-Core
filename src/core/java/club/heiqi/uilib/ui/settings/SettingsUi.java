@@ -46,6 +46,10 @@ final class SettingsUi extends SceneAppearance {
         return Math.max(0, Math.round(value * scale.get()));
     }
 
+    SceneNode section() {
+        return stack(16, 10);
+    }
+
     SceneNode stack(int gap) {
         return stack(gap, gap);
     }

@@ -89,7 +89,7 @@ public final class SceneField {
                             () ->
                                     new SceneLayouts.SplitOptions(
                                             Math.round(theme.get().textStyle.logicalEm * 12),
-                                            Math.round(theme.get().textStyle.logicalEm * .6f)));
+                                            theme.get().gap));
         SceneNode caption = SceneAppearance.column(0)
                 .bind(NodeBinding.value(() -> theme.get().gap / 2, SceneNode::gap))
                 .add(name)
@@ -103,7 +103,7 @@ public final class SceneField {
                                         labels.get().inline
                                                 ? Math.round(theme.get().textStyle.logicalEm * 15)
                                                 : Integer.MAX_VALUE,
-                                        Math.round(theme.get().textStyle.logicalEm * .6f)));
+                                        theme.get().gap));
         return SceneAppearance.column(6)
                 .size(Size.fill(1), Size.natural())
                 .add(split)

@@ -27,16 +27,16 @@ final class SettingsLayout {
             shortWindow = height < Math.round(em * 32);
             gutter = palette.source.metrics(SceneControlMetrics.Kind.SCROLLBAR).scrollbarThickness + gap / 2;
             margin = compact ? gap : Math.max(gap * 2, Math.round(em * 1.5f));
-            sectionGap = shortWindow ? gap : gap * 2;
+            sectionGap = Math.round(gap * (shortWindow ? .75f : 1.5f));
             rail = compact ? 0 : Math.round(em * 12);
-            bodyX = compact ? 0 : rail + gap * 3;
-            maxReading = Math.round(em * 44);
+            bodyX = compact ? 0 : rail + gap * 2;
+            maxReading = Math.round(em * 42);
             asideWidth = Math.round(em * 14);
             minBody = Math.round(em * 6);
         }
 
         int asideSpace(SceneNode aside) {
-            return aside != null && aside.visible() ? asideWidth + gap * 3 : 0;
+            return aside != null && aside.visible() ? asideWidth + gap * 2 : 0;
         }
     }
 

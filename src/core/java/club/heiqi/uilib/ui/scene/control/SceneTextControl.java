@@ -122,10 +122,7 @@ final class SceneTextControl implements SceneControl {
     private static SceneTextControl modern(ReadableSignal<SceneAppearance.Palette> colors, SceneAppearance.Role role,
             ReadableSignal<SceneIconButton.Symbol> icon, SceneTextPolicy policy) {
         Objects.requireNonNull(colors, "colors"); Objects.requireNonNull(role, "role");
-        return new SceneTextControl(() -> colors.get().defaultTheme(1,
-                role == SceneAppearance.Role.PRIMARY ? colors.get().onPrimary : colors.get().text,
-                SceneAppearance.CONTROL_PADDING),
-                policy, true, icon);
+        return new SceneTextControl(() -> colors.get().actionTheme(role), policy, true, icon);
     }
     @Override public SceneSemantics semantics(SceneNode node) {
         SceneSemantics.Builder result = SceneSemantics.builder(button ? SceneSemantics.Role.BUTTON : SceneSemantics.Role.LABEL)

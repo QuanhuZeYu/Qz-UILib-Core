@@ -41,7 +41,7 @@ final class SettingsAppearanceSection {
                 new SceneField.Content(summary, summary,
                         ui.actions(ui.button("管理字体来源", manage, SceneAppearance.Role.OUTLINE))),
                 ui.model.fontError(), false);
-        return ui.stack(20, 12).add(theme).add(ui.line()).add(fonts).add(ui.line()).add(sample());
+        return ui.section().add(theme).add(ui.line()).add(fonts).add(ui.line()).add(sample());
     }
 
     private SceneNode sample() {

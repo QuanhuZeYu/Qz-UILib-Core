@@ -6,7 +6,7 @@ import club.heiqi.uilib.ui.scene.node.SceneNode;
 /** 按宿主提供的中性选项装配 Minecraft 设置区域。 */
 final class SettingsMinecraftSection {
     static SceneNode build(SettingsUi ui) {
-        return ui.stack(20)
+        return ui.section()
                 .add(ui.fields.toggle(() -> "接管原版文字绘制", () -> "聊天、原版界面等文字入口使用 UILib 字体服务。",
                         ui.model.replace(), ui.model::setReplace, () -> true, () -> ""))
                 .add(ui.line())

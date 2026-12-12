@@ -6,7 +6,7 @@ import club.heiqi.uilib.ui.scene.node.SceneNode;
 /** 共享渲染选项只编辑工作区草稿；宿主沿所属配置发布更新实际绘制。 */
 final class SettingsPerformanceSection {
     static SceneNode build(SettingsUi ui) {
-        return ui.stack(20)
+        return ui.section()
                 .add(ui.fields.toggle(() -> "激进合批",
                         () -> "将同一批次中状态兼容的内容集中绘制，减少纹理切换。可能改变重叠文字、阴影和透明内容的覆盖顺序。默认关闭。",
                         ui.model.aggressiveBatching(), ui.model::setAggressiveBatching, () -> true, () -> ""))

@@ -102,7 +102,7 @@ final class SettingsFileSection {
                                                 n.size(
                                                         Size.fill(1),
                                                         Size.fixed(Math.round(200 * s))))));
-        return ui.stack(24)
+        return ui.section()
                 .add(file)
                 .add(ui.line())
                 .add(ui.heading("当前生效值", 16))

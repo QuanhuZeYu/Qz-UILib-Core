@@ -91,7 +91,7 @@ public class SceneAppearance {
                     muted,
                     primary,
                     onPrimary,
-                    11,
+                    CONTROL_PADDING,
                     8,
                     true);
         }
@@ -99,15 +99,15 @@ public class SceneAppearance {
         /** 弹出列表从完整主题派生独立表面，触发器单独控制框饰。 */
         SceneTheme popupTheme() {
             return source.appearance(typography.withColor(text), background, 0, hover, selected,
-                    muted, border, muted, primary, onPrimary, 11, 8, true);
+                    muted, border, muted, primary, onPrimary, CONTROL_PADDING, 8, true);
         }
 
         public SceneTheme theme(float scale, int color, int padding) {
             return mappedTheme(scale, color, padding, false);
         }
 
-        SceneTheme defaultTheme(float scale, int color, int padding) {
-            return mappedTheme(scale, color, padding, true);
+        SceneTheme actionTheme(Role role) {
+            return mappedTheme(1, role == Role.PRIMARY ? onPrimary : text, 9, true);
         }
 
         private SceneTheme mappedTheme(

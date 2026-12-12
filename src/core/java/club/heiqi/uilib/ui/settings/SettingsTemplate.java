@@ -137,7 +137,7 @@ public final class SettingsTemplate implements ScenePage {
                         .colors(0, ui.colors.get().border, ui.colors.get().muted), editorTheme);
         SceneNode viewport = scrolling.viewport(SceneNode.Axis.COLUMN);
         java.util.function.Consumer<String> navigate = navigator::select;
-        SceneNode rail = motion.scroll(column(gap, 1).size(Size.fill(1), Size.fill(1)).clip(true).scrollable(true))
+        SceneNode rail = motion.scroll(column(() -> gap.get() / 2, 1).size(Size.fill(1), Size.fill(1)).clip(true).scrollable(true))
                 .bind(NodeBinding.value(compact, (n, value) -> n.visible(!value)));
         List<SceneSelect.Option<String>> options = new ArrayList<>();
         Map<String, SceneNode> panels = new LinkedHashMap<>();
