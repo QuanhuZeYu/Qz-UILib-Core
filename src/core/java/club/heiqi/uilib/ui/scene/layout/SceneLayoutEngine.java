@@ -6,7 +6,6 @@ import club.heiqi.uilib.ui.scene.text.TextLayout;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +23,6 @@ public final class SceneLayoutEngine {
     private final java.util.function.ToLongFunction<SceneNode> nodeMeasureRevision;
     private final java.util.function.ToIntFunction<SceneNode> scrollOffsets;
     private final SceneMeasureDependencies measureDependencies = new SceneMeasureDependencies();
-    private final Map<SceneNode, Map<Integer, TextLayout>> textCache = new IdentityHashMap<>();
-    private final Map<SceneNode, club.heiqi.uilib.ui.scene.text.TextStyle> textCacheStyles = new IdentityHashMap<>();
     private final Map<SceneNode, BatchTextMeasurer> batchText = new IdentityHashMap<>();
     private final Map<SceneNode, club.heiqi.uilib.ui.scene.text.TextStyle> presentedStyles = new IdentityHashMap<>();
     // 子测量入口仅在当批保持身份，文字缓存的代际和生命周期独立。
@@ -92,8 +89,6 @@ public final class SceneLayoutEngine {
         arrangementViewport = null;
         presentedStyles.clear();
         measureDependencies.clear();
-        textCache.clear();
-        textCacheStyles.clear();
         batchChildren.clear();
         metricsKnown = false;
     }
@@ -159,8 +154,6 @@ public final class SceneLayoutEngine {
         arrangementViewport = new LayoutBox(0, 0, width, height);
         try {
             // 纯位置/滚动/层锚定只重新排列；内容、尺寸、字体与视口代际在入口结束旧度量。
-            textCache.clear();
-            textCacheStyles.clear();
             List<SceneGeometryView.Entry> entries = new ArrayList<>();
             for (SceneNode root : roots) {
                 if (layerPolicy(root) != null) throw new IllegalArgumentException("所属层不能作为无来源根: node=" + root.id());
@@ -210,15 +203,7 @@ public final class SceneLayoutEngine {
                 if (node.style().equals(previous)) continue;
                 if (previous == null || !previous.sameLayout(node.style()))
                     throw new IllegalStateException("文字几何样式变化必须先重新布局: node=" + node.id());
-                textCache.remove(node);
-                int innerWidth = Math.max(0, entry.layoutBox.width - node.padding() * 2);
-                int innerHeight = Math.max(0, entry.layoutBox.height - node.padding() * 2);
-                TextLayout lines = node.control() == null
-                        ? textFor(node).layout(node.text(), node.style(), innerWidth, node.textPolicy())
-                        : node.control().layoutText(node, textFor(node), innerWidth, positionedChildrenFor(node));
-                if (node.control() != null)
-                    lines = node.control().presentText(node, lines, innerWidth, innerHeight,
-                            textFor(node), positionedChildrenFor(node));
+                TextLayout lines = presentedText(node, entry.layoutBox, positionedChildrenFor(node));
                 updated.put(node, lines);
             }
             SceneGeometry refreshed = geometry.withText(updated);
@@ -279,29 +264,6 @@ public final class SceneLayoutEngine {
         return SceneFlowLayout.cross(size, desired, available);
     }
 
-    private TextLayout textLayout(SceneNode node, int width) {
-        // 备用子树不在主几何内，捕获时也必须消费当前绘制样式。
-        if (!node.style().equals(textCacheStyles.get(node))) {
-            textCache.remove(node);
-            textCacheStyles.put(node, node.style());
-        }
-        return textCache
-                .computeIfAbsent(node, key -> new HashMap<>())
-                .computeIfAbsent(
-                        width,
-                        key ->
-                                node.control() == null
-                                        ? textFor(node)
-                                                .layout(
-                                                        node.text(),
-                                                        node.style(),
-                                                        width,
-                                                        node.textPolicy())
-                                        : node.control()
-                                                .layoutText(
-                                                        node, textFor(node), width, childrenFor(node)));
-    }
-
     private int[] measure(SceneNode node, int availableWidth, int availableHeight) {
         int[] cached = measureDependencies.request(node, availableWidth, availableHeight);
         if (cached != null) return cached;
@@ -347,7 +309,7 @@ public final class SceneLayoutEngine {
                                         : custom.height + node.padding() * 2)
             };
         }
-        TextLayout lines = textLayout(node, contentWidth);
+        TextLayout lines = textFor(node).layout(node.text(), node.style(), contentWidth, node.textPolicy());
         MeasuredSize flow = SceneFlowLayout.measure(node, new Constraints(contentWidth, contentHeight), childrenFor(node));
         int w = Math.max(lines.width, flow.width), h = Math.max(lines.height, flow.height);
         return new int[] {
@@ -417,11 +379,14 @@ public final class SceneLayoutEngine {
         if (!captureRoot && !node.visible()) return;
         if (arrangedWork != null) arrangedWork.run();
         if (presentation != null) box = presentation.place(node, box);
-        box = new LayoutBox(box.x + Math.round(node.translationX()), box.y + Math.round(node.translationY()), box.width, box.height);
+        int dx = Math.round(node.translationX());
+        int dy = Math.round(node.translationY());
+        if (dx != 0 || dy != 0) box = new LayoutBox(box.x + dx, box.y + dy, box.width, box.height);
         allocatedBoxes.put(node, box);
-        LayoutBox clip=clipFor(node,box,ancestorClip);
-        TextLayout lines=presentedText(node,box);
-        ChildPlacements arrangement=childArrangement(node,box);
+        LayoutBox clip = clipFor(node, box, ancestorClip);
+        SceneChildMeasurer children = childrenFor(node);
+        TextLayout lines = presentedText(node, box, children);
+        ChildPlacements arrangement = childArrangement(node, box, children);
         List<ChildPlacements.Entry> placements=arrangement.entries();
         long extent=validateArrangement(node,placements);
         if(arrangement.contentSize()!=null)extent=Math.max(extent,node.axis()==SceneNode.Axis.ROW
@@ -436,15 +401,25 @@ public final class SceneLayoutEngine {
         LayoutBox own=node.clip()||node.scrollable()?box:null;
         return ancestorClip==null?own:own==null?ancestorClip:ancestorClip.intersect(own);
     }
-    private TextLayout presentedText(SceneNode node,LayoutBox box) {
-        int width=Math.max(0,box.width-node.padding()*2),height=Math.max(0,box.height-node.padding()*2);
-        TextLayout lines=textLayout(node,width);
-        return node.control()==null?lines:node.control().presentText(node,lines,width,height,textFor(node),childrenFor(node));
+
+    /** 字体请求由节点的 BatchTextMeasurer 统一复用，正文与子项始终按当批样式投影。 */
+    private TextLayout presentedText(SceneNode node, LayoutBox box, SceneChildMeasurer children) {
+        int width = Math.max(0, box.width - node.padding() * 2);
+        BatchTextMeasurer batch = textFor(node);
+        if (node.control() == null) return batch.layout(node.text(), node.style(), width, node.textPolicy());
+        int height = Math.max(0, box.height - node.padding() * 2);
+        TextLayout lines = node.control().layoutText(node, batch, width, children);
+        return node.control().presentText(node, lines, width, height, batch, children);
     }
-    private ChildPlacements childArrangement(SceneNode node,LayoutBox box) {
-        return node.control()==null?SceneFlowLayout.arrange(node,box,childrenFor(node))
-                :requireControlResult(node,"arrange",node.control().arrange(node,box,childrenFor(node),
-                        allocatedBoxes.get(node.parent()), arrangementViewport));
+
+    private ChildPlacements childArrangement(SceneNode node, LayoutBox box, SceneChildMeasurer children) {
+        if (node.control() == null) {
+            if (nodeMeasureRevision == null || !metricsKnown) return SceneFlowLayout.arrange(node, box, children);
+            return measureDependencies.arrangeFlow(node, box, children);
+        }
+        // 自定义控件可依赖父盒、绝对位置和视口，始终调用其正式排列入口。
+        return requireControlResult(node, "arrange", node.control().arrange(
+                node, box, children, allocatedBoxes.get(node.parent()), arrangementViewport));
     }
     /** 整体排列验证成功后再进入子节点，正式几何在完整求解后发布。 */
     private long validateArrangement(SceneNode node,List<ChildPlacements.Entry> placements) {
