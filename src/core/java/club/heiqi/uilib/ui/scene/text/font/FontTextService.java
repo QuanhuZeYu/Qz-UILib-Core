@@ -38,6 +38,7 @@ import com.ibm.icu.util.ULocale;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -72,6 +73,8 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
     private final LinkedHashMap<Object, FontLayoutEntry> layouts =
             new LinkedHashMap<Object, FontLayoutEntry>(16, .75f, true);
     private PlainParagraphs paragraphs;
+    private final LinkedHashMap<String, MappedParagraph> mappedParagraphs = new LinkedHashMap<>(16, .75f, true);
+    private int mappedLength;
     private final Map<String, List<FontSource>> named = new HashMap<String, List<FontSource>>();
     // 具名候选默认随资源换代；显式 register 后该名称改由调用方维护。
     private final Set<String> inheritedNames = new TreeSet<>();
@@ -249,6 +252,8 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         generation++;
         layouts.clear();
         paragraphs = null;
+        mappedParagraphs.clear();
+        mappedLength = 0;
         matching.clear();
         colors.clear();
         ink.clear();
@@ -1581,15 +1586,34 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
             String key = current != null && end - start <= cachedTextLimit && current.entries.size() < 2048
                     ? input.text.substring(doc.logical[start], doc.logical[end]) : null;
             List<FinalLine> prepared = key == null || previous == null ? null : previous.entries.get(key);
+            boolean mapped = !plain && start == 0 && newline < 0 && layoutLimit > 0
+                    && !input.text.isEmpty() && input.text.length() <= cachedTextLimit
+                    && attributed.inlineBoxes().isEmpty() && doc.diagnostics.isEmpty();
+            MappedParagraph known = mapped ? mappedParagraphs.get(input.text) : null;
+            if (known != null && known.matches(attributed, width, policy)) prepared = known.lines;
             int diagnostics = doc.diagnostics.size();
             if (prepared == null) prepared = shapeParagraph(doc, attributed, start, end, width, policy);
             int shift = start - prepared.get(0).start;
             for (FinalLine line : prepared) {
-                lines.add(materialize(doc, line, y, shift));
+                // 同一纯文本段也可能因前文编辑而移动。仅源位置和精确基线都不变时，
+                // 才能直接沿用不可变的行；其他位置仍以当前文档投影。
+                if (key == null) {
+                    lines.add(materialize(doc, line, y, shift));
+                } else {
+                    if (line.projection == null || line.projectedY != y
+                            || line.projection.logicalStart != doc.logical[line.start + shift]) {
+                        line.projection = materialize(doc, line, y, shift);
+                        line.projectedY = y;
+                    }
+                    lines.add(line.projection);
+                }
                 maxWidth = Math.max(maxWidth, line.shaped.width);
                 y += line.height;
             }
             if (key != null && doc.diagnostics.size() == diagnostics) current.entries.put(key, prepared);
+            if (mapped && doc.diagnostics.isEmpty() && (known == null || prepared != known.lines)) {
+                rememberParagraph(attributed, width, policy, prepared);
+            }
             if (newline < 0) break;
             start = end + 1;
         }
@@ -1608,7 +1632,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
                 input).withPolicy(policy);
     }
 
-    /** 仅复用上一份纯文本的定形结果。硬换行隔开 Bidi 和整形上下文，行的绝对位置每次重新投影。 */
+    /** 只保留上一份纯文本的段落和行投影。硬换行隔开 Bidi 和整形上下文。 */
     private static final class PlainParagraphs {
         final TextStyle style;
         final float width;
@@ -1626,9 +1650,53 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         }
     }
 
+    private void rememberParagraph(AttributedText text, float width, TextPolicy policy, List<FinalLine> lines) {
+        String key = text.input.text;
+        if (mappedParagraphs.remove(key) != null) mappedLength -= key.length();
+        // 所有段落合计不超过一项可缓存文本的长度，字体和 Unicode 换代时一起释放。
+        while (mappedParagraphs.size() >= layoutLimit || mappedLength > cachedTextLimit - key.length()) {
+            String first = mappedParagraphs.keySet().iterator().next();
+            mappedParagraphs.remove(first);
+            mappedLength -= first.length();
+        }
+        mappedParagraphs.put(key, new MappedParagraph(text, width, policy, lines));
+        mappedLength += key.length();
+    }
+
+    /** 文档中相同的独立段落可能有不同来源范围。只留整形和断行，
+     * 每次按当前输入重建字形、簇和装饰的来源坐标。 */
+    private static final class MappedParagraph {
+        final TextStyle base, trailing;
+        final List<StyleSpan> spans;
+        final float width;
+        final TextPolicy policy;
+        final List<FinalLine> lines;
+
+        MappedParagraph(AttributedText text, float width, TextPolicy policy, List<FinalLine> lines) {
+            base = text.baseStyle;
+            trailing = text.trailingStyle;
+            spans = text.spans();
+            this.width = width;
+            this.policy = policy;
+            this.lines = lines;
+        }
+
+        boolean matches(AttributedText text, float width, TextPolicy policy) {
+            if (this.width != width || !this.policy.equals(policy) || !base.equals(text.baseStyle)
+                    || !trailing.equals(text.trailingStyle) || spans.size() != text.spans().size()) return false;
+            for (int i = 0; i < spans.size(); i++) {
+                StyleSpan a = spans.get(i);
+                StyleSpan b = text.spans().get(i);
+                if (a.logicalStart != b.logicalStart || a.logicalEnd != b.logicalEnd
+                        || !a.style.equals(b.style)) return false;
+            }
+            return true;
+        }
+    }
+
     private List<FinalLine> shapeParagraph(
             UnicodeText doc, AttributedText attributed, int start, int end, float width, TextPolicy policy) {
-        ParagraphPlan paragraph = prepareParagraph(doc, attributed, start, end, policy);
+        ParagraphPlan paragraph = prepareParagraph(doc, attributed, start, end, width, policy);
         List<FinalLine> result = new ArrayList<>();
         int position = start;
         do {
@@ -1639,10 +1707,10 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         return result;
     }
 
-    /** 段落准备建立字体匹配、Bidi 与安全断点；整段宽度只用于候选估算。 */
+    /** 先完成段落字体匹配和双向整形，超宽且允许换行时再准备候选断点。 */
     private ParagraphPlan prepareParagraph(
-            UnicodeText doc, AttributedText attributed, int start, int end, TextPolicy policy) {
-        // 空段也有活动逻辑样式，末段使用显式trailing状态，不能继承整个输入的base度量。
+            UnicodeText doc, AttributedText attributed, int start, int end, float width, TextPolicy policy) {
+        // 空段使用当前或末尾的显式样式，不能继承整篇输入的基础度量。
         TextStyle style = attributed.styleAt(doc.logical[start]);
         List<FontSource> sources = candidates(style);
         String paragraph = doc.display.substring(start, end);
@@ -1678,40 +1746,39 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
                 }
         }
         match(doc, units, bidi, start, policy);
-        TreeSet<Integer> safe = new TreeSet<Integer>();
-        safe.add(start);
-        safe.add(end);
-        for (Unit unit : units) {
-            safe.add(unit.start);
-            safe.add(unit.end);
-        }
-        UnitIndex index = new UnitIndex(units);
+        UnitIndex index = new UnitIndex(units, start, end);
         Draft whole = shape(doc, index, bidi, start, start, end, style, policy, sources);
-        // 排除 ICU 字素内部以及 HB 已整形 cluster 内部；超宽单簇仍完整。
-        for (Placed glyph : whole.glyphs)
-            safe.subSet(glyph.start, false, glyph.end, false).clear();
-        for (java.util.Iterator<Integer> boundaries = safe.iterator(); boundaries.hasNext(); ) {
-            int boundary = boundaries.next();
-            if (boundary > start
-                    && boundary < end
-                    && UnicodeText.prohibitsBreak(doc.display, boundary)) boundaries.remove();
+        // 已完成整段真实整形，能容纳时无需再求断点、前缀或行端候选。
+        BreakPlan plan = null;
+        if (policy.wrap != TextPolicy.Wrap.NONE && whole.width > Math.max(0, width)) {
+            plan = wrapPlan(doc, start, paragraph, units, whole, policy);
         }
-        BreakIterator breaks =
-                BreakIterator.getLineInstance(ULocale.forLanguageTag(policy.language));
-        breaks.setText(paragraph);
-        TreeSet<Integer> normal = new TreeSet<Integer>();
-        for (int b = breaks.first(); b != BreakIterator.DONE; b = breaks.next())
-            if (safe.contains(start + b)) normal.add(start + b);
-        // 段落终点按原文结束本行，SHY 只在实际采用软断点时显示。
-        safe.add(end);
-        normal.add(end);
-        // 段落整形建立前缀，最终行只对选定候选范围重新整形。
-        BreakPlan plan =
-                new BreakPlan(
-                        policy.wrap == TextPolicy.Wrap.EMERGENCY ? safe : normal,
-                        whole.prefix(start, end),
-                        start);
         return new ParagraphPlan(start, end, style, sources, bidi, index, whole, plan);
+    }
+
+    private static BreakPlan wrapPlan(UnicodeText doc, int start, String paragraph,
+            List<Unit> units, Draft whole, TextPolicy policy) {
+        int length = paragraph.length();
+        BitSet safe = new BitSet(length + 1);
+        for (Unit unit : units) safe.set(unit.end - start);
+        // 先排除 HB 簇内部及不可断位置，再按策略与 ICU 的正常断点求交。
+        for (Placed glyph : whole.glyphs) {
+            safe.clear(glyph.start - start + 1, glyph.end - start);
+        }
+        for (int b = safe.nextSetBit(1); b >= 0 && b < length; b = safe.nextSetBit(b + 1)) {
+            if (UnicodeText.prohibitsBreak(doc.display, start + b)) safe.clear(b);
+        }
+        if (policy.wrap != TextPolicy.Wrap.EMERGENCY) {
+            BreakIterator breaks = BreakIterator.getLineInstance(ULocale.forLanguageTag(policy.language));
+            breaks.setText(paragraph);
+            BitSet normal = new BitSet(length + 1);
+            for (int b = breaks.first(); b != BreakIterator.DONE; b = breaks.next()) {
+                if (safe.get(b)) normal.set(b);
+            }
+            safe = normal;
+        }
+        safe.set(length);
+        return new BreakPlan(safe, whole.prefix(start, start + length), start);
     }
 
     /** 候选断点经真实行端整形校正后才成为最终行；试算的 SHY 诊断只随采用结果发布。 */
@@ -1719,17 +1786,14 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
             UnicodeText doc, ParagraphPlan paragraph, int start, float width, TextPolicy policy) {
         int end = paragraph.end;
         BreakPlan plan = paragraph.breaks;
-        int first = start < end ? plan.firstAfter(start) : end;
         float availableWidth = Math.max(0, width);
-        int lineEnd =
-                policy.wrap == TextPolicy.Wrap.NONE || start == end
-                        ? end
-                        : plan.estimate(start, availableWidth);
+        int lineEnd = plan == null ? end : plan.estimate(start, availableWidth);
         Draft chosen =
                 start == paragraph.start && lineEnd == end
                         ? paragraph.whole
                         : shapeLine(doc, paragraph, start, lineEnd, policy);
-        if (policy.wrap != TextPolicy.Wrap.NONE && start < end) {
+        if (plan != null) {
+            int first = plan.firstAfter(start);
             while (chosen.width > availableWidth && lineEnd > first) {
                 lineEnd = plan.before(lineEnd);
                 chosen = shapeLine(doc, paragraph, start, lineEnd, policy);
@@ -1787,8 +1851,8 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         int a = line.start + shift, b = line.end + shift;
         Draft chosen = line.shaped;
         float baseline = y + chosen.ascent;
-        List<TextLayout.Glyph> glyphs = new ArrayList<TextLayout.Glyph>();
-        List<TextLayout.Cluster> cells = new ArrayList<TextLayout.Cluster>();
+        List<TextLayout.Glyph> glyphs = new ArrayList<>(chosen.glyphs.size());
+        List<TextLayout.Cluster> cells = new ArrayList<>(chosen.cells.size());
         List<TextLayout.Decoration> decorations = new ArrayList<TextLayout.Decoration>();
         Bidi finalDirection = line.direction;
         for (Cell c : chosen.cells) {
@@ -1930,13 +1994,15 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         }
     }
 
-    /** 选定的最终行事实，shaped 与 direction 只读消费并投影为公开布局。 */
+    /** 整形与方向固定；纯文本段另记上次投影，以便小范围编辑时复用未移动的行。 */
     private static final class FinalLine {
         final int start, end;
         final Draft shaped;
         final float height;
         final Bidi direction;
         final boolean paragraphEnd, paragraphRtl;
+        TextLayout.Line projection;
+        float projectedY;
 
         FinalLine(
                 int start,
@@ -2486,8 +2552,9 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         private List<Span> collectSpans(BidiRun run) {
             int runStart = start + run.getStart(), runEnd = start + run.getLimit();
             List<Span> spans = new ArrayList<Span>();
-            int firstUnit = units.starts.floorKey(runStart);
-            for (Unit original : units.starts.subMap(firstUnit, true, runEnd, false).values()) {
+            for (int cursor = runStart; cursor < runEnd; ) {
+                Unit original = units.at(cursor);
+                cursor = original.end;
                 Unit unit = shapingUnit(original);
                 int from = Math.max(runStart, unit.start), to = Math.min(runEnd, unit.end);
                 boolean special = specialSpan(unit, from, to);
@@ -2608,8 +2675,8 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         /** HB cluster 索引相对完整上下文；命中扩到 ICU 字素，保留可能跨字素的连字。 */
         private void appendProjectedGlyph(Unit unit, FontFace font, ShapedGlyph glyph, int nextCluster) {
             int from = start + glyph.cluster, to = start + nextCluster;
-            int clusterStart = units.starts.floorEntry(from).getValue().start;
-            int clusterEnd = units.starts.lowerEntry(to).getValue().end;
+            int clusterStart = units.at(from).start;
+            int clusterEnd = units.at(to - 1).end;
             if (UnicodeText.visible(context, from - start, to - start))
                 draft.glyphs.add(new Placed(unit.source, glyph.glyphId, clusterStart, clusterEnd,
                         pen + glyph.xOffset, -glyph.yOffset, glyph.xAdvance, -glyph.yAdvance,
@@ -2680,22 +2747,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
             Placed g = draft.glyphs.get(i);
             Cell cell = grouped.get(g.start);
             if (cell == null) {
-                TextStyle paint = units.starts.floorEntry(g.start).getValue().style;
-                TextStyle shape = units.starts.floorEntry(g.start).getValue().shapeStyle;
-                paint =
-                        new TextStyle(
-                                shape.font,
-                                shape.logicalEm,
-                                paint.color,
-                                shape.candidates(),
-                                paint.effects,
-                                paint.decoration,
-                                shape.fontStyle,
-                                paint.baselineShift,
-                                paint.letterSpacing,
-                                paint.highlightColor,
-                                paint.defaultHighlightColor,
-                                paint.script);
+                TextStyle paint = units.at(g.start).style;
                 cell = new Cell(g.start, g.end, nativePen, 0, paint, i, i);
                 grouped.put(g.start, cell);
             }
@@ -2714,7 +2766,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
                 prev.end = Math.max(prev.end, next.end);
                 prev.advance += next.advance;
                 prev.glyphEnd = next.glyphEnd;
-                TextStyle requested = units.starts.floorEntry(leading).getValue().style;
+                TextStyle requested = units.at(leading).style;
                 prev.style =
                         new TextStyle(
                                 prev.style.font,
@@ -2735,7 +2787,9 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
             } else i++;
         }
         for (Cell cell : cells) {
-            for (Unit unit : units.starts.subMap(cell.start, true, cell.end, false).values())
+            for (int offset = cell.start; offset < cell.end; ) {
+                Unit unit = units.at(offset);
+                offset = unit.end;
                 if (!unit.style.effects.equals(cell.style.effects)
                         || unit.style.color != cell.style.color
                         || !unit.style.decoration.equals(cell.style.decoration)
@@ -2759,6 +2813,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
                                         "HB安全簇内部效果统一使用逻辑首样式"));
                     break;
                 }
+            }
             FontFace metricsFace = face(draft.glyphs.get(cell.glyphStart).source, cell.style.logicalEm, doc);
             if (metricsFace == null) throw new IllegalStateException("已匹配字体无法重开");
             draft.metrics(metricsFace.metrics(), cell.style.baselineShift);
@@ -2882,6 +2937,8 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         closed = true;
         layouts.clear();
         paragraphs = null;
+        mappedParagraphs.clear();
+        mappedLength = 0;
         matching.clear();
         colors.clear();
         ink.clear();
@@ -3023,10 +3080,21 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         final Map<Integer, Unit> hyphens = new HashMap<>();
         // 候选试算的缺字/样式诊断只随实际采用的断点发布。
         final Map<Integer, List<Diagnostic>> hyphenDiagnostics = new HashMap<>();
-        final TreeMap<Integer, Unit> starts = new TreeMap<Integer, Unit>();
+        private final int base;
+        private final Unit[] byOffset;
 
-        UnitIndex(List<Unit> units) {
-            for (Unit unit : units) starts.put(unit.start, unit);
+        // 段内字素连续覆盖显示串。按 UTF-16 偏移直接找所属字素，
+        // 不为每个字形建立有序树条目和范围视图。
+        UnitIndex(List<Unit> units, int start, int end) {
+            base = start;
+            byOffset = new Unit[end - start];
+            for (Unit unit : units) {
+                Arrays.fill(byOffset, unit.start - base, unit.end - base, unit);
+            }
+        }
+
+        Unit at(int position) {
+            return byOffset[position - base];
         }
     }
 
@@ -3036,10 +3104,12 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         final double[] prefix;
         final int base;
 
-        BreakPlan(TreeSet<Integer> points, double[] prefix, int base) {
-            this.points = new int[points.size()];
+        BreakPlan(BitSet boundaries, double[] prefix, int base) {
+            this.points = new int[boundaries.cardinality()];
             int i = 0;
-            for (int point : points) this.points[i++] = point;
+            for (int b = boundaries.nextSetBit(0); b >= 0; b = boundaries.nextSetBit(b + 1)) {
+                points[i++] = base + b;
+            }
             this.prefix = prefix;
             this.base = base;
         }

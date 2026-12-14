@@ -13,7 +13,6 @@ import com.ibm.icu.lang.UScript;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
-import java.util.TreeSet;
 
 /** 可视化控制符并执行 Unicode 分段，所有范围映射回 TextInput。 */
 final class UnicodeText {
@@ -86,26 +85,29 @@ final class UnicodeText {
     List<Unit> units(int start, int end, UnicodeGraphemes.Profile profile) {
         EmojiData emojiData = profile.emoji;
         String text = display.substring(start, end);
-        // 先按逻辑源文分段，再独立投影控制标记与后续字素。
-        TreeSet<Integer> logicalBoundaries = new TreeSet<>();
-        for (int b : profile.boundaries(input.text.substring(logical[start], logical[end])))
-            logicalBoundaries.add(logical[start] + b);
-        TreeSet<Integer> boundaries = new TreeSet<>();
-        for (int d = start; d <= end; d++)
-            if ((d == start || logical[d] != logical[d - 1])
-                    && logicalBoundaries.contains(logical[d])) boundaries.add(d - start);
-
-        // 对象占独立字素边界，普通文字沿共同 Unicode 规则分段。
-        for (int d = start; d < end; d++)
-            if (boxes.containsKey(logical[d])) {
-                boundaries.add(d - start);
-                boundaries.add(d + 1 - start);
+        // 源边界与显示位置都单调递增。折叠 CRLF 时只推进一次游标，
+        // 代理对的两个 UTF-16 位置仍只在首位置接受边界。
+        int base = logical[start];
+        int[] source = profile.boundaries(input.text.substring(base, logical[end]));
+        BitSet boundaries = new BitSet(text.length() + 1);
+        int cursor = 0;
+        for (int d = start; d <= end; d++) {
+            int position = logical[d] - base;
+            while (cursor < source.length && source[cursor] < position) cursor++;
+            if (cursor < source.length && source[cursor] == position) {
+                boundaries.set(d - start);
+                cursor++;
             }
+            if (d < end && !boxes.isEmpty() && boxes.containsKey(logical[d])) {
+                boundaries.set(d - start);
+                boundaries.set(d - start + 1);
+            }
+        }
 
-        List<Unit> result = new ArrayList<Unit>();
+        List<Unit> result = new ArrayList<>(source.length - 1);
         int previousScript = UScript.COMMON;
         for (int a = 0; a < text.length(); ) {
-            int b = boundaries.higher(a);
+            int b = boundaries.nextSetBit(a + 1);
             int script = UScript.COMMON;
             boolean emoji = false, vs15 = false, vs16 = false, emojiLike = false;
             for (int i = a; i < b; ) {
@@ -133,7 +135,7 @@ final class UnicodeText {
                             script,
                             !vs15 && (vs16 && emojiLike || emoji),
                             emojiLike);
-            unit.inlineBox = boxes.get(logical[start + a]);
+            if (!boxes.isEmpty()) unit.inlineBox = boxes.get(logical[start + a]);
             if (unit.inlineBox != null) previousScript = UScript.COMMON;
             result.add(unit);
             a = b;
