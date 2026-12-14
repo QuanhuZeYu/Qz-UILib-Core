@@ -100,7 +100,9 @@ final class RepeatBinding<T, K> implements NodeBinding {
                                         runtime.reconcile(node, next, state, true, exits == null ? null : exits.get(), state.keys);
                                         state.values.keySet().retainAll(keys);
                                         state.nodes.keySet().retainAll(keys);
-                                        state.keys.keySet().retainAll(state.nodes.values());
+                                        // 只清除不再对应同一节点的反向键，避免逐节点扫描全部值。
+                                        state.keys.entrySet().removeIf(
+                                                entry -> state.nodes.get(entry.getValue()) != entry.getKey());
                                     } catch (RuntimeException | Error failure) {
                                         try {
                                             releaseUnattached(state);

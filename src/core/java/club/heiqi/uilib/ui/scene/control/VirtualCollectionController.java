@@ -105,7 +105,9 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         node.bind((ownerRuntime, self, owner) -> {
             active = true;
             published = null; metrics = Long.MIN_VALUE;
-            Observation observation = page.domain().observe(owner, this::settle,
+            // 导航、滚动与焦点只改变准备范围，不应令派生数据源重新枚举所有业务键。
+            ReadableSignal<List<T>> data = page.domain().computed(owner, source::get);
+            Observation observation = page.domain().observe(owner, () -> settle(data.get()),
                     () -> runtime.invalidateBinding(root));
             owner.own(runtime.observeGeometry(root, this::geometry));
             return new BindingActivation() {
@@ -119,7 +121,7 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         });
     }
 
-    private void settle() {
+    private void settle(List<T> current) {
         viewRevision.get();
         List<SceneNode> retainedFocus = runtime.focusRouter().retainedFocus().get();
         SceneNode pressed = runtime.pointerRouter().pressedTarget().get();
@@ -127,7 +129,7 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         SceneControlMetrics currentMetrics = controlMetrics.get();
         int nextEstimate = policy.estimate > 0 ? policy.estimate : currentMetrics.rowHeightEstimate;
         long nextMetrics = runtime.metricsRevision().get();
-        List<T> current = Objects.requireNonNull(source.get(), "集合数据");
+        Objects.requireNonNull(current, "集合数据");
         boolean changed = current != published;
         // 高度条件包含当前角色度量，密度变化后沿原锚点重新准备实际行高。
         Object nextCondition = Arrays.asList(measurementCondition.get(), currentMetrics.layoutKey());
