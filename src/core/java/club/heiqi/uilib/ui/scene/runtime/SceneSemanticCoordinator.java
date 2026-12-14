@@ -99,22 +99,30 @@ final class SceneSemanticCoordinator {
         Map<SceneNode,SceneSemantics> visible=new IdentityHashMap<>();List<SceneNode> order=new ArrayList<>();
         Map<SceneNode,List<SceneNode>> relationTargets=new IdentityHashMap<>();
         for(SceneNode root:runtime.roots())collect(root,next,visible,order,relationTargets);
-        Map<SceneNode,String> names=new IdentityHashMap<>();
-        for(SceneNode n:order)resolveName(n,visible,relationTargets,names,Collections.newSetFromMap(new IdentityHashMap<>()));
+        Map<SceneNode, String> names = new IdentityHashMap<>(order.size());
+        Set<SceneNode> visiting = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (SceneNode node : order) resolveName(node, visible, relationTargets, names, visiting);
         Map<SceneNode,SceneNode> focusRepresentatives=new IdentityHashMap<>();
         for(SceneNode n:order){SceneSemantics s=visible.get(n);SceneNode target=focusTarget(n,s);
             Mounted m=mounted.get(n),prepared=s.focusTarget==null||target==null?null:mounted.get(target);
             if(m.preparedFocus!=prepared){m.preparedFocus=prepared;runtime.invalidatePaint(n);}
             if(s.focusTarget!=null&&target!=null)focusRepresentatives.putIfAbsent(target,n);}
-        List<SceneSemanticSnapshot.Entry> entries=new ArrayList<>();SceneSemanticId focusId=null,modalId=null;
+        List<SceneSemanticSnapshot.Entry> entries = new ArrayList<>(order.size());
+        SceneSemanticId focusId = null, modalId = null;
         for(SceneNode node:order){
             Mounted m=mounted.get(node);SceneSemantics s=visible.get(node);SceneNode actual=focusTarget(node,s);
             SceneNode parent=node.parent();while(parent!=null&&!visible.containsKey(parent))parent=parent.parent();
             List<SceneNode> labelNodes=relationNodes(s.labelledBy,relationTargets),descriptionNodes=relationNodes(s.describedBy,relationTargets);
             List<SceneSemanticId> labels=relations(labelNodes),descriptions=relations(descriptionNodes);
-            SceneSemantics.Builder values=s.toBuilder();
-            if(s.values.name==null&&s.labelledBy!=null)values.name(names.get(node));
-            if(s.values.description==null&&s.describedBy!=null)values.description(relationText(descriptionNodes,names));
+            SceneSemantics.Values values = s.values;
+            boolean deriveName = values.name == null && s.labelledBy != null;
+            boolean deriveDescription = values.description == null && s.describedBy != null;
+            if (deriveName || deriveDescription) {
+                SceneSemantics.Builder derived = s.toBuilder();
+                if (deriveName) derived.name(names.get(node));
+                if (deriveDescription) derived.description(relationText(descriptionNodes, names));
+                values = derived.build().values;
+            }
             boolean enabled=enabled(node),interactive=runtime.interactive(node),focusable=actual!=null&&actual.focusable();
             EnumSet<SceneSemantics.Action> actions=actions(node,s);
             if(!interactive)actions.clear();
@@ -124,7 +132,8 @@ final class SceneSemanticCoordinator {
                     &&(!focusRepresentatives.containsKey(focused)||focusRepresentatives.get(focused)==node);
             if(isFocused)focusId=m.id;
             if(node==active)modalId=m.id;
-            entries.add(new SceneSemanticSnapshot.Entry(m.id,parent==null?null:mounted.get(parent).id,values.build().values,enabled,focusable,isFocused,
+            entries.add(new SceneSemanticSnapshot.Entry(m.id, parent == null ? null : mounted.get(parent).id,
+                    values, enabled, focusable, isFocused,
                     interactive,offscreen,box,clip,labels,descriptions,actions));
         }
         List<SceneSemanticId> added=new ArrayList<>(),updated=new ArrayList<>(),removed=new ArrayList<>();
@@ -149,19 +158,37 @@ final class SceneSemanticCoordinator {
         if(value!=null&&Boolean.TRUE.equals(value.excluded))return Collections.emptyList();
         boolean semantic=value!=null&&value.values.role!=null;
         if(semantic){output.put(node,value);order.add(node);}
-        List<SceneNode> content=new ArrayList<>();
-        for(SceneNode child:node.children())content.addAll(collect(child,geometry,output,order,relationTargets));
-        for(SceneNode child:runtime.scrollDecorations(node))collect(child,geometry,output,order,relationTargets);
+        List<SceneNode> content = null;
+        for (SceneNode child : node.children()) {
+            List<SceneNode> targets = collect(child, geometry, output, order, relationTargets);
+            if (!semantic && !targets.isEmpty()) {
+                if (content == null) content = new ArrayList<>();
+                content.addAll(targets);
+            }
+        }
+        for (SceneNode child : runtime.scrollDecorations(node)) {
+            collect(child, geometry, output, order, relationTargets);
+        }
         // 普通布局容器将标签关系透传到其真实语义内容。
-        List<SceneNode> targets=semantic?Collections.singletonList(node):content;
-        relationTargets.put(node,targets);return targets;
+        List<SceneNode> targets = semantic ? Collections.singletonList(node) : content;
+        if (targets == null) return Collections.emptyList();
+        relationTargets.put(node, targets);
+        return targets;
     }
     private List<SceneNode> relationNodes(List<SceneNode> nodes,Map<SceneNode,List<SceneNode>> targets){
-        Set<SceneNode> result=new LinkedHashSet<>();if(nodes!=null)for(SceneNode node:nodes){List<SceneNode> actual=targets.get(node);if(actual!=null)result.addAll(actual);}
+        if (nodes == null || nodes.isEmpty()) return Collections.emptyList();
+        Set<SceneNode> result = new LinkedHashSet<>();
+        for (SceneNode node : nodes) {
+            List<SceneNode> actual = targets.get(node);
+            if (actual != null) result.addAll(actual);
+        }
         return new ArrayList<>(result);
     }
     private List<SceneSemanticId> relations(List<SceneNode> nodes){
-        List<SceneSemanticId> result=new ArrayList<>();for(SceneNode node:nodes)result.add(mounted.get(node).id);return result;
+        if (nodes.isEmpty()) return Collections.emptyList();
+        List<SceneSemanticId> result = new ArrayList<>(nodes.size());
+        for (SceneNode node : nodes) result.add(mounted.get(node).id);
+        return result;
     }
     private String resolveName(SceneNode node,Map<SceneNode,SceneSemantics> visible,Map<SceneNode,List<SceneNode>> targets,
             Map<SceneNode,String> names,Set<SceneNode> visiting){

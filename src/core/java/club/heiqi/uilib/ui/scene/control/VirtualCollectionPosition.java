@@ -64,6 +64,7 @@ final class VirtualCollectionPosition<K> {
     }
 
     void validate() {
+        if (reveal == null && end == null) return;
         boolean interactive = runtime.interactive(root);
         if (reveal != null && (heights.position(reveal.key) < 0 || !interactive || !reveal.range.active()
                 || reveal.focus && !reveal.intent.getAsBoolean())) reveal = null;

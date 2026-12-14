@@ -1212,8 +1212,9 @@ public final class SceneRuntime implements AutoCloseable {
         if (layerPolicy(node) != null) {
             return true;
         }
-        for (SceneNode child : node.children()) {
-            if (hasLayers(child)) {
+        List<SceneNode> children = node.children();
+        for (int i = 0; i < children.size(); i++) {
+            if (hasLayers(children.get(i))) {
                 return true;
             }
         }
