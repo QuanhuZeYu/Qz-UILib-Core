@@ -76,7 +76,8 @@ public final class Owner implements AutoCloseable {
         }
         resources.clear();
         if (parent != null) {
-            parent.children.remove(this);
+            // 整棵作用域按快照依次退出后会统一清空，逐个删除会反复搬移剩余孩子。
+            if (!parent.disposed) parent.children.remove(this);
             parent = null;
         }
         if (failure instanceof Error) throw (Error) failure;
