@@ -61,6 +61,7 @@ public final class SceneLayoutEngine {
         });
     }
     private static List<SceneNode> flowFor(SceneNode parent) {
+        if (parent.children().isEmpty()) return java.util.Collections.emptyList();
         List<SceneNode> flow = new ArrayList<>();
         for (SceneNode child : parent.children()) if (child.visible() && layerPolicy(child) == null) flow.add(child);
         return java.util.Collections.unmodifiableList(flow);
@@ -170,7 +171,7 @@ public final class SceneLayoutEngine {
             }
             LayoutBox viewport = new LayoutBox(0, 0, width, height);
             entries = SceneGeometryProjection.project(entries, viewport, presentation);
-            Map<SceneNode, SceneGeometryView.Entry> index = new IdentityHashMap<>();
+            Map<SceneNode, SceneGeometryView.Entry> index = new IdentityHashMap<>(entries.size());
             for (SceneGeometryView.Entry entry : entries) index.put(entry.node, entry);
             Map<SceneNode, Boolean> sources = new IdentityHashMap<>();
             for (SceneNode root : roots) projectLayers(root, viewport, entries, index, sources);
@@ -420,8 +421,6 @@ public final class SceneLayoutEngine {
         allocatedBoxes.put(node, box);
         LayoutBox clip=clipFor(node,box,ancestorClip);
         TextLayout lines=presentedText(node,box);
-        int entryIndex=entries.size();
-        entries.add(new SceneGeometryView.Entry(node,box,clip,lines));
         ChildPlacements arrangement=childArrangement(node,box);
         List<ChildPlacements.Entry> placements=arrangement.entries();
         long extent=validateArrangement(node,placements);
@@ -429,7 +428,7 @@ public final class SceneLayoutEngine {
                 ?arrangement.contentSize().width:arrangement.contentSize().height);
         int maximum=scrollMaximum(node,box,placements,extent);
         int scroll=node.scrollable()?Math.min(scrollOffsets.applyAsInt(node),maximum):0;
-        entries.set(entryIndex,new SceneGeometryView.Entry(node,box,clip,lines,scroll,maximum));
+        entries.add(new SceneGeometryView.Entry(node, box, clip, lines, scroll, maximum));
         arrangePlacedChildren(node,box,clip,placements,scroll,entries);
     }
 
@@ -449,7 +448,9 @@ public final class SceneLayoutEngine {
     }
     /** 整体排列验证成功后再进入子节点，正式几何在完整求解后发布。 */
     private long validateArrangement(SceneNode node,List<ChildPlacements.Entry> placements) {
-        java.util.Set<SceneNode> placed=java.util.Collections.newSetFromMap(new IdentityHashMap<SceneNode,Boolean>());
+        if (placements.isEmpty()) return 0;
+        java.util.Set<SceneNode> placed = java.util.Collections.newSetFromMap(
+                new IdentityHashMap<>(placements.size()));
         boolean row=node.axis()==SceneNode.Axis.ROW;
         long extent=0;
         for(ChildPlacements.Entry child:placements) {

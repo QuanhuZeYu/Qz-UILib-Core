@@ -235,7 +235,9 @@ public final class SceneDocument {
                 ParagraphRequest previous) {
             this.resolved = resolved;
             this.inline = inline;
-            if (sameMetrics(previous)) {
+            if (inline.isEmpty() && resolved.text.inlineBoxes().isEmpty()) {
+                text = resolved.text;
+            } else if (sameMetrics(previous)) {
                 text = previous.text;
             } else {
                 List<InlineBox> boxes = new ArrayList<>();
@@ -255,6 +257,7 @@ public final class SceneDocument {
     }
 
     private static final class Paragraph implements SceneControl {
+        private static final ChildPlacements NO_CHILDREN = new ChildPlacements(Collections.emptyList());
         final Consumer<String> activate;
         final DocumentResources resources;
         final Map<InlineContent, SceneNode> items = new IdentityHashMap<>();
@@ -299,7 +302,8 @@ public final class SceneDocument {
 
         private List<MeasuredInline> measureInline(
                 TextContent.Resolved content, SceneChildMeasurer children, int width) {
-            List<MeasuredInline> result = new ArrayList<>();
+            if (content.inlineContents().isEmpty()) return Collections.emptyList();
+            List<MeasuredInline> result = new ArrayList<>(content.inlineContents().size());
             for (InlineContent item : content.inlineContents()) {
                 if (children == null) throw new IllegalArgumentException("行内子内容需要scene子测量能力");
                 SceneNode child = items.get(item);
@@ -329,16 +333,16 @@ public final class SceneDocument {
                 SceneNode node, SceneTextMeasurer text, int width, SceneChildMeasurer children) {
             club.heiqi.uilib.ui.scene.layout.SceneLayoutEngine.rejectContentLayers(node, node, "document paragraph");
             resolveContent();
-            ParagraphRequest current =
-                    new ParagraphRequest(
-                            resolved, measureInline(resolved, children, width), fontRequest);
-            fontRequest = current;
-            TextLayout layout = text.layout(current.text, width, node.textPolicy());
+            if (fontRequest == null || !resolved.inlineContents().isEmpty()) {
+                fontRequest = new ParagraphRequest(resolved, measureInline(resolved, children, width), fontRequest);
+            }
+            TextLayout layout = text.layout(fontRequest.text, width, node.textPolicy());
+            if (resolved.links().isEmpty()) return layout;
             List<TextLayout.Diagnostic> diagnostics = new ArrayList<>(layout.diagnostics());
             for (TextLayout.Line line : layout.lines())
                 for (TextLayout.Cluster cluster : line.clusters())
                     if (cluster.logicalEnd > cluster.logicalStart
-                            && current.resolved.crossesLinkBoundary(
+                            && resolved.crossesLinkBoundary(
                                     cluster.logicalStart, cluster.logicalEnd))
                         diagnostics.add(
                                 new TextLayout.Diagnostic(
@@ -446,6 +450,7 @@ public final class SceneDocument {
 
         @Override
         public ChildPlacements arrange(SceneNode node, LayoutBox box, SceneChildMeasurer childMeasurer) {
+            if (placements.isEmpty()) return NO_CHILDREN;
             if (node.padding() == 0) return new ChildPlacements(placements);
             List<ChildPlacements.Entry> padded = new ArrayList<>();
             for (ChildPlacements.Entry placement : placements) {
@@ -479,10 +484,9 @@ public final class SceneDocument {
 
         @Override
         public Object pointerTarget(SceneNode node, SceneGeometryView geometry, int x, int y) {
+            if (interactionDeclaration != declaration || resolved == null || resolved.links().isEmpty()) return null;
             SceneGeometryView.Entry entry = geometry.get(node);
             if (entry == null
-                    || interactionDeclaration != declaration
-                    || resolved == null
                     || entry.clip != null && !entry.clip.contains(x, y)) return null;
             // 显式行高允许对象超出行带，对象链接按正式子几何判断命中资格。
             List<InlineContent> inline = resolved.inlineContents();
