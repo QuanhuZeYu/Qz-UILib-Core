@@ -1,5 +1,8 @@
 package club.heiqi.uilib.ui.scene.text.font;
 
+import club.heiqi.uilib.ui.scene.text.unicode.EmojiData;
+import club.heiqi.uilib.ui.scene.text.unicode.UnicodeGraphemes;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -7,6 +10,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 
 /** 一次资源准备的不可变字节、元数据与候选事实。
@@ -15,16 +19,16 @@ import java.util.Map;
  */
 public final class FontResources {
     public final long revision;
-    public final club.heiqi.uilib.ui.scene.text.unicode.UnicodeGraphemes.Profile unicodeProfile;
+    public final UnicodeGraphemes.Profile unicodeProfile;
     public final List<FontSource> defaults;
     public final Map<String, List<FontSource>> named;
     public static final String MATH_PATH = "assets/qz_uilib/fonts/math/STIXTwoMath-Regular.otf";
     public static final String UI_PATH = "assets/qz_uilib/fonts/ui/NotoSansSC-VF.ttf";
 
     private FontResources(long revision, List<FontSource> defaults, Map<String, List<FontSource>> named,
-            club.heiqi.uilib.ui.scene.text.unicode.UnicodeGraphemes.Profile unicodeProfile) {
+            UnicodeGraphemes.Profile unicodeProfile) {
         this.revision = revision;
-        this.unicodeProfile = java.util.Objects.requireNonNull(unicodeProfile, "unicodeProfile");
+        this.unicodeProfile = Objects.requireNonNull(unicodeProfile, "unicodeProfile");
         this.defaults = prepared(defaults);
         Map<String, List<FontSource>> values = new LinkedHashMap<>();
         for (Map.Entry<String, List<FontSource>> entry : named.entrySet())
@@ -38,37 +42,61 @@ public final class FontResources {
         for (FontSource source : builtins) source.prepare();
         for (FontSource source : defaults) source.prepare();
         Map<String, List<FontSource>> mathText = MathTextFontSources.namedSources(loader, revision);
-        Map<String, List<FontSource>> named = new LinkedHashMap<>();
-        for (Map.Entry<String, List<FontSource>> entry : mathText.entrySet()) {
-            for (FontSource source : entry.getValue()) source.prepare();
-            named.put(entry.getKey(), chain(entry.getValue(), defaults));
+        for (List<FontSource> family : mathText.values()) {
+            for (FontSource source : family) {
+                source.prepare();
+            }
         }
-        club.heiqi.uilib.ui.scene.text.unicode.UnicodeGraphemes.Profile unicode;
         try {
-            unicode = new club.heiqi.uilib.ui.scene.text.unicode.UnicodeGraphemes.Profile(
-                    club.heiqi.uilib.ui.scene.text.unicode.EmojiData.bundled(loader));
-            FontSource math = FontSource.resource("stix-two-math", revision, loader, MATH_PATH, false, Collections.emptySet()).prepare();
-            named.put("math", Collections.singletonList(math));
-            FontSource ui = FontSource.resource("uilib-settings-ui", revision, loader, UI_PATH, false, Collections.emptySet()).prepare();
+            UnicodeGraphemes.Profile unicode = new UnicodeGraphemes.Profile(EmojiData.bundled(loader));
+            FontSource math = BundledFont.MATH.source(loader, revision).prepare();
+            FontSource ui = BundledFont.UI.source(loader, revision).prepare();
             List<FontSource> uiChain = chain(Collections.singletonList(ui), builtins);
-            named.put("uilib-ui", uiChain);
-            named.put("settings-ui", uiChain);
-            named.put("settings-path", chain(mathText.get(MathTextFontSources.MONO), uiChain));
-        } catch (IOException failure) { throw new UncheckedIOException(failure); }
-        return new FontResources(revision, defaults, named, unicode);
+            return new FontResources(revision, defaults, named(mathText, defaults, math, uiChain), unicode);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
     }
 
     /** 同步批处理入口；UI 宿主在资源 worker 中调用。 */
     public static FontResources prepare(ClassLoader loader, long revision, List<FontSource> defaults) {
-        try { return prepare(loader, revision, FontTextService.defaultSources(loader, revision), defaults); }
-        catch (IOException failure) { throw new UncheckedIOException(failure); }
+        try {
+            return prepare(loader, revision, BundledFont.sources(BundledFont.DEFAULTS, loader, revision), defaults);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    static Map<String, List<FontSource>> synchronousNamed(long revision, List<FontSource> defaults) {
+        Map<String, List<FontSource>> mathText = MathTextFontSources.namedSources(revision);
+        try {
+            FontSource math = BundledFont.MATH.source(FontSource.class.getClassLoader(), revision);
+            return named(mathText, defaults, math, UiFontSources.sans());
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    // 数学正文跟随用户候选，界面字体沿用内置尾链，路径只在界面链前加等宽字族。
+    private static Map<String, List<FontSource>> named(Map<String, List<FontSource>> mathText,
+            List<FontSource> defaults, FontSource math, List<FontSource> ui) {
+        Map<String, List<FontSource>> result = new LinkedHashMap<>();
+        for (Map.Entry<String, List<FontSource>> entry : mathText.entrySet()) {
+            result.put(entry.getKey(), chain(entry.getValue(), defaults));
+        }
+        result.put("math", Collections.singletonList(math));
+        result.put("uilib-ui", ui);
+        result.put("settings-ui", ui);
+        result.put("settings-path", chain(mathText.get(MathTextFontSources.MONO), ui));
+        return result;
     }
 
     /** 同代候选变更复用已准备的具名头链与 UI 来源。 */
     public FontResources select(List<FontSource> candidates) {
         Map<String, List<FontSource>> selected = new LinkedHashMap<>(named);
-        for (String name : Arrays.asList(MathTextFontSources.ROMAN, MathTextFontSources.SANS, MathTextFontSources.MONO))
+        for (String name : MathTextFontSources.names()) {
             selected.put(name, chain(named.get(name).subList(0, 1), candidates));
+        }
         return new FontResources(revision, candidates, selected, unicodeProfile);
     }
 
@@ -88,13 +116,10 @@ public final class FontResources {
     /** 纯路径目录；MC 可在主线程取得全部独立 stream，再交本代 worker 读、hash、close。 */
     public static List<String> resourcePaths() {
         List<String> result = new ArrayList<>();
-        try {
-            for (FontSource source : FontTextService.defaultSources(FontResources.class.getClassLoader(), 0))
-                result.add(source.origin.substring("classpath:".length()));
-        } catch (IOException failure) { throw new UncheckedIOException(failure); }
-        for (String family : Arrays.asList("roman/NotoSerif", "sans/NotoSans", "mono/IBMPlexMono"))
-            for (String style : Arrays.asList("Regular", "Bold", "Italic", "BoldItalic"))
-                result.add("assets/qz_uilib/fonts/math-text/" + family + "-" + style + ".ttf");
+        for (BundledFont font : BundledFont.DEFAULTS) {
+            result.add(font.path);
+        }
+        MathTextFontSources.collectPaths(result);
         result.add(MATH_PATH);
         result.add(UI_PATH);
         for (String file : Arrays.asList("emoji-data.txt", "emoji-sequences.txt", "emoji-zwj-sequences.txt", "emoji-variation-sequences.txt"))

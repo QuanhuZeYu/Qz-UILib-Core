@@ -1,5 +1,7 @@
 package club.heiqi.uilib.ui.scene.text.font;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -17,6 +19,7 @@ public final class MathTextFontSources {
     public static final String SANS = "math-text-sans";
     public static final String MONO = "math-text-mono";
     private static final String BASE = "assets/qz_uilib/fonts/math-text/";
+    private static final Map<String, List<BundledFont>> FAMILIES = families();
 
     private MathTextFontSources() {}
 
@@ -29,12 +32,15 @@ public final class MathTextFontSources {
     }
 
     public static Map<String, List<FontSource>> namedSources(ClassLoader loader, long revision) {
-        Map<String, List<FontSource>> result = new LinkedHashMap<String, List<FontSource>>();
-        result.put(
-                ROMAN, Collections.singletonList(staticFamily(loader, ROMAN, "roman/NotoSerif", revision)));
-        result.put(SANS, Collections.singletonList(staticFamily(loader, SANS, "sans/NotoSans", revision)));
-        result.put(
-                MONO, Collections.singletonList(staticFamily(loader, MONO, "mono/IBMPlexMono", revision)));
+        Map<String, List<FontSource>> result = new LinkedHashMap<>();
+        try {
+            for (Map.Entry<String, List<BundledFont>> family : FAMILIES.entrySet()) {
+                List<FontSource> members = BundledFont.sources(family.getValue(), loader, revision);
+                result.put(family.getKey(), Collections.singletonList(FontSource.family(family.getKey(), members)));
+            }
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
         return Collections.unmodifiableMap(result);
     }
 
@@ -55,23 +61,31 @@ public final class MathTextFontSources {
         return Collections.unmodifiableMap(result);
     }
 
-    private static FontSource staticFamily(ClassLoader loader, String alias, String path, long revision) {
-        return FontSource.family(
-                alias,
-                Arrays.asList(
-                        resource(loader, alias + "-regular", revision, path + "-Regular.ttf"),
-                        resource(loader, alias + "-bold", revision, path + "-Bold.ttf"),
-                        resource(loader, alias + "-italic", revision, path + "-Italic.ttf"),
-                        resource(loader, alias + "-bold-italic", revision, path + "-BoldItalic.ttf")));
+    static Iterable<String> names() {
+        return FAMILIES.keySet();
     }
 
-    private static FontSource resource(ClassLoader loader, String id, long revision, String path) {
-        // Latin 以及 Noto 的 Greek/Cyrillic 已由 MathTextFontScenario 真实 FT/HB 核验。
-        // 复杂脚本候选由显式配置 tail 提供，实际能力由字体管线核验。
-        try {
-            return FontSource.resource(id, revision, loader, BASE + path, false,
-                    new java.util.LinkedHashSet<>(path.startsWith("mono/")
-                            ? Arrays.asList("Latn") : Arrays.asList("Latn", "Grek", "Cyrl")));
-        } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+    static void collectPaths(List<String> paths) {
+        for (List<BundledFont> family : FAMILIES.values()) {
+            for (BundledFont font : family) {
+                paths.add(font.path);
+            }
+        }
+    }
+
+    private static Map<String, List<BundledFont>> families() {
+        Map<String, List<BundledFont>> result = new LinkedHashMap<>();
+        result.put(ROMAN, family(ROMAN, "roman/NotoSerif", "Latn", "Grek", "Cyrl"));
+        result.put(SANS, family(SANS, "sans/NotoSans", "Latn", "Grek", "Cyrl"));
+        result.put(MONO, family(MONO, "mono/IBMPlexMono", "Latn"));
+        return Collections.unmodifiableMap(result);
+    }
+
+    private static List<BundledFont> family(String alias, String path, String... scripts) {
+        return Arrays.asList(
+                new BundledFont(alias + "-regular", BASE + path + "-Regular.ttf", false, scripts),
+                new BundledFont(alias + "-bold", BASE + path + "-Bold.ttf", false, scripts),
+                new BundledFont(alias + "-italic", BASE + path + "-Italic.ttf", false, scripts),
+                new BundledFont(alias + "-bold-italic", BASE + path + "-BoldItalic.ttf", false, scripts));
     }
 }

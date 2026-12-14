@@ -72,8 +72,8 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
     private final LinkedHashMap<Object, FontLayoutEntry> layouts =
             new LinkedHashMap<Object, FontLayoutEntry>(16, .75f, true);
     private final Map<String, List<FontSource>> named = new HashMap<String, List<FontSource>>();
-    // 服务发布的数学正文尾链随默认资源换代；显式 register 后由调用方拥有该名称。
-    private final Set<String> defaultMathTextNames = new TreeSet<>();
+    // 具名候选默认随资源换代；显式 register 后该名称改由调用方维护。
+    private final Set<String> inheritedNames = new TreeSet<>();
     private final List<Runnable> invalidation = new ArrayList<Runnable>();
     private List<FontSource> defaults;
     private final LinkedHashMap<FaceKey, List<ObfuscatedGlyph>> obfuscationPools =
@@ -137,145 +137,15 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         unicodeProfile = Objects.requireNonNull(rules.snapshot(), "profile");
         emojiData = unicodeProfile.emoji;
         // 同步批处理在此准备具名资源，UI 入口消费 worker 已准备的 FontResources。
-        named.putAll(resources == null ? synchronousNamed(1, this.defaults) : resources.named);
-        defaultMathTextNames.addAll(named.keySet());
+        named.putAll(resources == null ? FontResources.synchronousNamed(1, this.defaults) : resources.named);
+        inheritedNames.addAll(named.keySet());
         nativeService = Objects.requireNonNull(engine, "engine").openSession();
     }
 
     /** 当前默认资源集合；完整脚本/RGI版本覆盖仍由资源清单和覆盖探针验收。 */
     public static List<FontSource> defaultSources(ClassLoader loader, long revision)
             throws IOException {
-        String base = "assets/qz_uilib/fonts/";
-        return Collections.unmodifiableList(
-                Arrays.asList(
-                        FontSource.resource(
-                                "unifont",
-                                revision,
-                                loader,
-                                base + "unifont/unifont-16.0.04.otf",
-                                false,
-                                Collections.<String>emptySet()),
-                        FontSource.resource(
-                                "noto-arabic",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansArabic.ttf",
-                                false,
-                                set("Arab")),
-                        FontSource.resource(
-                                "noto-devanagari",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansDevanagari.ttf",
-                                false,
-                                set("Deva")),
-                        FontSource.resource(
-                                "noto-thai",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansThai.ttf",
-                                false,
-                                set("Thai")),
-                        FontSource.resource(
-                                "noto-color-emoji",
-                                revision,
-                                loader,
-                                base + "noto/NotoColorEmoji.ttf",
-                                true,
-                                Collections.<String>emptySet()),
-                        FontSource.resource(
-                                "noto-emoji-text",
-                                revision,
-                                loader,
-                                base + "noto/NotoEmoji.ttf",
-                                false,
-                                Collections.<String>emptySet()),
-                        FontSource.resource(
-                                "noto-bengali",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansBengali.ttf",
-                                false,
-                                set("Beng")),
-                        FontSource.resource(
-                                "noto-gurmukhi",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansGurmukhi.ttf",
-                                false,
-                                set("Guru")),
-                        FontSource.resource(
-                                "noto-gujarati",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansGujarati.ttf",
-                                false,
-                                set("Gujr")),
-                        FontSource.resource(
-                                "noto-oriya",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansOriya.ttf",
-                                false,
-                                set("Orya")),
-                        FontSource.resource(
-                                "noto-tamil",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansTamil.ttf",
-                                false,
-                                set("Taml")),
-                        FontSource.resource(
-                                "noto-telugu",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansTelugu.ttf",
-                                false,
-                                set("Telu")),
-                        FontSource.resource(
-                                "noto-kannada",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansKannada.ttf",
-                                false,
-                                set("Knda")),
-                        FontSource.resource(
-                                "noto-malayalam",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansMalayalam.ttf",
-                                false,
-                                set("Mlym")),
-                        FontSource.resource(
-                                "noto-sinhala",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansSinhala.ttf",
-                                false,
-                                set("Sinh")),
-                        FontSource.resource(
-                                "noto-symbols",
-                                revision,
-                                loader,
-                                base + "noto/NotoSansSymbols-Regular.ttf",
-                                false,
-                                Collections.<String>emptySet())));
-    }
-
-    private static Map<String, List<FontSource>> synchronousNamed(long revision, List<FontSource> defaults) {
-        Map<String, List<FontSource>> result = new LinkedHashMap<>(MathTextFontSources.namedSources(revision, defaults));
-        result.put("math", Collections.singletonList(FontSource.fromResource("stix-two-math", revision, FontResources.MATH_PATH, false)));
-        List<FontSource> ui = UiFontSources.sans();
-        result.put("uilib-ui", ui);
-        result.put("settings-ui", ui);
-        List<FontSource> path = new ArrayList<>(result.get(MathTextFontSources.MONO).subList(0, 1));
-        path.addAll(ui);
-        result.put("settings-path", Collections.unmodifiableList(path));
-        return result;
-    }
-
-    private static Set<String> set(String value) {
-        return Collections.singleton(value);
+        return BundledFont.sources(BundledFont.DEFAULTS, loader, revision);
     }
 
     private static List<FontSource> copy(List<FontSource> sources) {
@@ -349,7 +219,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
     public void register(String name, List<FontSource> candidates) {
         check();
         named.put(Objects.requireNonNull(name, "name"), preparedOnly ? FontResources.prepared(candidates) : copy(candidates));
-        defaultMathTextNames.remove(name);
+        inheritedNames.remove(name);
         invalidate();
     }
 
@@ -358,8 +228,8 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         check();
         if (preparedOnly) throw new IllegalStateException("UI 字体重载必须发布已准备的 FontResources");
         defaults = copy(candidates);
-        Map<String, List<FontSource>> refreshed = synchronousNamed(generation + 1, defaults);
-        for (String name : defaultMathTextNames) named.put(name, refreshed.get(name));
+        Map<String, List<FontSource>> refreshed = FontResources.synchronousNamed(generation + 1, defaults);
+        for (String name : inheritedNames) named.put(name, refreshed.get(name));
         invalidate();
     }
 
@@ -370,7 +240,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         unicodeProfile = resources.unicodeProfile;
         unicodeRules = UnicodeGraphemes.fixed(unicodeProfile);
         emojiData = unicodeProfile.emoji;
-        for (String name : defaultMathTextNames) named.put(name, resources.named.get(name));
+        for (String name : inheritedNames) named.put(name, resources.named.get(name));
         invalidate();
     }
 
