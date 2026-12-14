@@ -237,8 +237,11 @@ public final class SceneTextArea {
                     offsetY = clamp(offsetY, maximumY);
                 }
             }
-            if (changed || presented == null || offsetX != paintedX || offsetY != paintedY)
-                presented = SceneTextAreaGeometry.translate(full, offsetX, offsetY);
+            if (presented == null || offsetX != paintedX || offsetY != paintedY) {
+                presented = SceneTextPresentation.translate(full, -offsetX, -offsetY);
+            } else if (changed) {
+                presented = SceneTextPresentation.translate(full, -offsetX, -offsetY, source, presented);
+            }
             source = full;
             width = innerWidth;
             height = innerHeight;

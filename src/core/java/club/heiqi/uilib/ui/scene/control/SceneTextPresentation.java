@@ -18,13 +18,23 @@ final class SceneTextPresentation {
 
     /** 全部绝对坐标作同一平移；来源、Bidi、字形样式、advance与代际保持同一载荷。 */
     static TextLayout translate(TextLayout full, int dx, int dy) {
+        return translate(full, dx, dy, null, null);
+    }
+
+    /** 平移量未变时，同一不可变源行可直接使用上次呈现行。 */
+    static TextLayout translate(TextLayout full, int dx, int dy, TextLayout previous, TextLayout translated) {
         if (dx == 0 && dy == 0) return full;
-        List<TextLayout.Line> lines = new ArrayList<>();
-        for (TextLayout.Line line : full.lines()) {
-            List<TextLayout.Glyph> glyphs = new ArrayList<>();
+        List<TextLayout.Line> lines = new ArrayList<>(full.lines().size());
+        for (int i = 0; i < full.lines().size(); i++) {
+            TextLayout.Line line = full.lines().get(i);
+            if (previous != null && i < previous.lines().size() && previous.lines().get(i) == line) {
+                lines.add(translated.lines().get(i));
+                continue;
+            }
+            List<TextLayout.Glyph> glyphs = new ArrayList<>(line.glyphs().size());
             for (TextLayout.Glyph g : line.glyphs())
                 glyphs.add(move(g, dx, dy, g.clusterIndex, g.logicalStart, g.logicalEnd, g.sourceStart, g.sourceEnd));
-            List<TextLayout.Cluster> clusters = new ArrayList<>();
+            List<TextLayout.Cluster> clusters = new ArrayList<>(line.clusters().size());
             for (TextLayout.Cluster c : line.clusters())
                 clusters.add(
                         new TextLayout.Cluster(
@@ -38,7 +48,7 @@ final class SceneTextPresentation {
                                 c.advance,
                                 c.style,
                                 c.rtl));
-            List<TextLayout.Decoration> decorations = new ArrayList<>();
+            List<TextLayout.Decoration> decorations = new ArrayList<>(line.decorations().size());
             for (TextLayout.Decoration d : line.decorations())
                 decorations.add(
                         new TextLayout.Decoration(

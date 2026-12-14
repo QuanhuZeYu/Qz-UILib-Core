@@ -127,9 +127,4 @@ final class SceneTextAreaGeometry {
     boolean paragraphRtl(int index) {
         return text.lines().get(index).paragraphRtl;
     }
-
-    /** 统一平移所有绝对位置；advance、墨迹相对边界和源映射保持原生产事实。 */
-    static TextLayout translate(TextLayout full, int x, int y) {
-        return SceneTextPresentation.translate(full, -x, -y);
-    }
 }
