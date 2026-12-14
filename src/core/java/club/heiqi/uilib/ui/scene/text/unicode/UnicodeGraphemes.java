@@ -4,7 +4,7 @@ import com.ibm.icu.text.BreakIterator;
 import com.ibm.icu.util.ULocale;
 import java.io.IOException;
 import java.util.Objects;
-import java.util.TreeSet;
+import java.util.Arrays;
 
 /** 以 ICU76/Unicode16 和 Emoji17 RGI 补充提供纯 Unicode 字素边界。 */
 public final class UnicodeGraphemes {
@@ -25,20 +25,16 @@ public final class UnicodeGraphemes {
         public int[] boundaries(String text) {
             BreakIterator iterator = BreakIterator.getCharacterInstance(ULocale.ROOT);
             iterator.setText(text);
-            TreeSet<Integer> boundaries = new TreeSet<>();
-            for (int b = iterator.first(); b != BreakIterator.DONE; b = iterator.next())
-                boundaries.add(b);
-            for (int a = 0; a < text.length(); ) {
-                int end = emoji.sequenceEnd(text, a, text.length());
-                if (end > a) boundaries.subSet(a, false, end, false).clear();
-                Integer next = boundaries.higher(a);
-                if (next == null) break;
-                a = next;
+            // ICU 顺序给出边界；RGI 只会合并其内部边界，无需为每个 UTF-16 位置建树。
+            int[] boundaries = new int[text.length() + 1];
+            int count = 0;
+            int combinedEnd = 0;
+            for (int b = iterator.first(); b != BreakIterator.DONE; b = iterator.next()) {
+                if (b < combinedEnd) continue;
+                boundaries[count++] = b;
+                if (b < text.length()) combinedEnd = emoji.sequenceEnd(text, b, text.length());
             }
-            int[] result = new int[boundaries.size()];
-            int i = 0;
-            for (int b : boundaries) result[i++] = b;
-            return result;
+            return count == boundaries.length ? boundaries : Arrays.copyOf(boundaries, count);
         }
     }
 

@@ -42,7 +42,7 @@ final class UnicodeText {
                     new Diagnostic(
                             Diagnostic.Kind.INVALID_INPUT, r.start, r.end, "无效输入替代为 U+FFFD"));
         StringBuilder out = new StringBuilder();
-        List<Integer> offsets = new ArrayList<Integer>();
+        int[] offsets = new int[input.text.length() + 1];
         for (int i = 0; i < input.text.length(); ) {
             int start = i, cp = input.text.codePointAt(i);
             i += Character.charCount(cp);
@@ -65,14 +65,14 @@ final class UnicodeText {
                                         + " 显示标记"));
             }
             cp = club.heiqi.uilib.ui.scene.text.TextDisplay.codePoint(cp, policy.hardBreak);
+            offsets[out.length()] = start;
+            if (cp > 0xffff) offsets[out.length() + 1] = start;
             out.appendCodePoint(cp);
-            offsets.add(start);
-            if (cp > 0xffff) offsets.add(start);
         }
-        offsets.add(input.text.length());
+        offsets[out.length()] = input.text.length();
         display = out.toString();
-        logical = new int[offsets.size()];
-        for (int i = 0; i < logical.length; i++) logical[i] = offsets.get(i);
+        logical = display.length() == input.text.length()
+                ? offsets : java.util.Arrays.copyOf(offsets, display.length() + 1);
     }
 
     int source(int offset) {

@@ -193,7 +193,7 @@ public final class SceneEditState {
     private void select(int anchor, int caret, UnicodeGraphemes.Profile rules) {
         groupKind = Kind.NONE;
         Snapshot s = value.get();
-        int[] boundaries = rules.boundaries(s.text);
+        int[] boundaries = boundaries(s.text, rules);
         int a = floor(boundaries, anchor), c = floor(boundaries, caret);
         if (a != s.anchor || c != s.caret)
             value.set(
@@ -332,14 +332,14 @@ public final class SceneEditState {
         if (next.equals(s.text)) {
             if (kind == Kind.NONE || kind != groupKind) groupKind = Kind.NONE;
             // 同文替换仅折叠选区，保留组字、错误、会话及原文本修订与历史。
-            int caret = ceiling(rules.boundaries(next), start + insertion.length());
+            int caret = ceiling(boundaries(s.text, rules), start + insertion.length());
             if (s != value.get() || s.anchor != caret || s.caret != caret)
                 value.set(new Snapshot(s.text, s.composition, s.error, caret, caret,
                         s.active, s.composing, s.revision));
             return;
         }
         // 插入组合符或 ZWJ 后，插入尾部可能与后文合簇，光标向右对齐完整新簇。
-        int caret = ceiling(rules.boundaries(next), start + insertion.length());
+        int caret = ceiling(boundaries(next, rules), start + insertion.length());
         record(new Position(s), new Position(next, caret, caret), kind);
         if (!s.active) generation++;
         value.set(new Snapshot(next, "", null, caret, caret, true, false, s.revision + 1));
@@ -380,7 +380,7 @@ public final class SceneEditState {
     private void restore(Position position) {
         Snapshot s = value.get();
         if (!s.active) generation++;
-        int[] bounds = profile().boundaries(position.text);
+        int[] bounds = boundaries(position.text, profile());
         value.set(
                 new Snapshot(
                         position.text,
@@ -442,6 +442,7 @@ public final class SceneEditState {
         generation++;
         latest = null;
         history.clear();
+        clearBoundaries();
         historyPosition = 0;
         groupKind = Kind.NONE;
         int end = text.length();
@@ -489,7 +490,7 @@ public final class SceneEditState {
         if (current) {
             boolean changed = !next.equals(s.text);
             // 同文本确认保留当前选区，规范化变化时将当前选区夹取并向左对齐。
-            int[] bounds = profile().boundaries(next);
+            int[] bounds = boundaries(next, profile());
             int anchor = floor(bounds, s.anchor);
             int caret = floor(bounds, s.caret);
             if (changed) normalizeHistory(s, new Position(next, anchor, caret));
@@ -569,14 +570,31 @@ public final class SceneEditState {
 
     /** 每次字素操作使用同一不可变 Unicode 规则快照。 */
     private UnicodeGraphemes.Profile observedProfile;
+    private String boundaryText;
+    private int[] boundaryOffsets;
 
     private UnicodeGraphemes.Profile profile() {
         UnicodeGraphemes.Profile rules = Objects.requireNonNull(unicodeRules.snapshot(), "profile");
         if (rules != observedProfile) {
+            clearBoundaries();
             observedProfile = rules;
             groupKind = Kind.NONE;
         }
         return rules;
+    }
+
+    // 只保留当前草稿的字素边界。正文写入前替换，重置基线不经过分段，需主动释放。
+    private int[] boundaries(String text, UnicodeGraphemes.Profile rules) {
+        if (boundaryText != text) {
+            boundaryOffsets = rules.boundaries(text);
+            boundaryText = text;
+        }
+        return boundaryOffsets;
+    }
+
+    private void clearBoundaries() {
+        boundaryText = null;
+        boundaryOffsets = null;
     }
 
     /** 调用方在所属域协调规则与字体换代，本入口按新边界对齐位置并保留草稿与历史。 */
@@ -587,7 +605,7 @@ public final class SceneEditState {
     }
 
     private Snapshot aligned(Snapshot s, UnicodeGraphemes.Profile rules) {
-        int[] bounds = rules.boundaries(s.text);
+        int[] bounds = boundaries(s.text, rules);
         int anchor = floor(bounds, s.anchor), caret = floor(bounds, s.caret);
         if (anchor == s.anchor && caret == s.caret) return s;
         groupKind = Kind.NONE;
@@ -607,9 +625,9 @@ public final class SceneEditState {
         return found >= 0 ? p : boundaries[-found - 1];
     }
 
-    private static int adjacent(
+    private int adjacent(
             String text, int position, int direction, UnicodeGraphemes.Profile rules) {
-        int[] bounds = rules.boundaries(text);
+        int[] bounds = boundaries(text, rules);
         int index = Arrays.binarySearch(bounds, floor(bounds, position));
         return bounds[Math.max(0, Math.min(index + direction, bounds.length - 1))];
     }

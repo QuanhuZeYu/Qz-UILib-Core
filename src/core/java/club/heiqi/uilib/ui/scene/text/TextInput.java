@@ -248,27 +248,25 @@ public final class TextInput {
 
     public static TextInput string(String source) {
         Objects.requireNonNull(source, "source");
-        StringBuilder text = new StringBuilder();
-        List<Integer> offsets = new ArrayList<>();
+        // UTF-16 的替代不会改变长度。只在遇到孤立代理项时才复制正文。
+        StringBuilder repaired = null;
+        int[] offsets = new int[source.length() + 1];
         List<InvalidRange> invalid = new ArrayList<>();
-        for (int i = 0; i < source.length(); ) {
+        for (int i = 0; i < source.length(); i++) {
             char c = source.charAt(i);
-            int start = i;
-            if (Character.isHighSurrogate(c)
-                    && i + 1 < source.length()
+            offsets[i] = i;
+            if (Character.isHighSurrogate(c) && i + 1 < source.length()
                     && Character.isLowSurrogate(source.charAt(i + 1))) {
-                append(text, offsets, Character.toCodePoint(c, source.charAt(i + 1)), start);
-                i += 2;
-            } else if (Character.isSurrogate(c)) {
-                append(text, offsets, 0xfffd, start);
-                invalid.add(new InvalidRange(i, ++i));
-            } else {
-                append(text, offsets, c, start);
+                offsets[i + 1] = i;
                 i++;
+            } else if (Character.isSurrogate(c)) {
+                if (repaired == null) repaired = new StringBuilder(source);
+                repaired.setCharAt(i, '\ufffd');
+                invalid.add(new InvalidRange(i, i + 1));
             }
         }
-        offsets.add(source.length());
-        return result(text, offsets, invalid, SourceUnit.UTF16);
+        offsets[source.length()] = source.length();
+        return new TextInput(repaired == null ? source : repaired.toString(), offsets, invalid, SourceUnit.UTF16);
     }
 
     private static void append(StringBuilder text, List<Integer> offsets, int cp, int source) {

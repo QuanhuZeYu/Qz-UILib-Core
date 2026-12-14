@@ -71,6 +71,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
             new LinkedHashMap<InkKey, InkBounds>(16, .75f, true);
     private final LinkedHashMap<Object, FontLayoutEntry> layouts =
             new LinkedHashMap<Object, FontLayoutEntry>(16, .75f, true);
+    private PlainParagraphs paragraphs;
     private final Map<String, List<FontSource>> named = new HashMap<String, List<FontSource>>();
     // 具名候选默认随资源换代；显式 register 后该名称改由调用方维护。
     private final Set<String> inheritedNames = new TreeSet<>();
@@ -247,6 +248,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
     private void invalidate() {
         generation++;
         layouts.clear();
+        paragraphs = null;
         matching.clear();
         colors.clear();
         ink.clear();
@@ -955,7 +957,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         LayoutKey key = new LayoutKey(text, sources, style.logicalEm, width, policy);
         FontLayoutEntry cached = layouts.get(key);
         if (cached != null) return rebindResolvedStyle(cached.geometry, style, key.sources);
-        TextLayout result = build(TextInput.string(text), text, style, width, policy, sources);
+        TextLayout result = build(TextInput.string(text), text, style, width, policy);
         if (layoutLimit > 0 && text.length() <= cachedTextLimit) {
             layouts.put(key, new FontLayoutEntry(result));
             trim(layouts, layoutLimit);
@@ -1400,10 +1402,9 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
             String original,
             TextStyle style,
             int width,
-            TextPolicy policy,
-            List<FontSource> sources) {
+            TextPolicy policy) {
         if (style.logicalEm > 32767) throw new IllegalArgumentException("native em 字号上限为32767");
-        return build(AttributedText.plain(input, style), original, width, policy);
+        return build(AttributedText.plain(input, style), original, width, policy, true);
     }
 
     @Override
@@ -1419,7 +1420,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         FontLayoutEntry cached = layouts.get(key);
         if (cached == null) {
             AttributedText positioned = positionStyles(resolved);
-            cached = new FontLayoutEntry(build(positioned, positioned.originalText, width, policy));
+            cached = new FontLayoutEntry(build(positioned, positioned.originalText, width, policy, false));
             if (layoutLimit > 0 && positioned.input.text.length() <= cachedTextLimit) {
                 layouts.put(key, cached);
                 trim(layouts, layoutLimit);
@@ -1557,28 +1558,42 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
     }
 
     private TextLayout build(
-            AttributedText attributed, String original, float width, TextPolicy policy) {
+            AttributedText attributed, String original, float width, TextPolicy policy, boolean plain) {
         attributed = supportedText(resolveScripts(attributed));
         TextInput input = attributed.input;
         UnicodeText doc = new UnicodeText(input, policy, attributed.inlineBoxes());
         doc.diagnostics.addAll(attributed.diagnostics());
-        List<TextLayout.Line> lines = new ArrayList<TextLayout.Line>();
+        // 属性文本、来源映射与带诊断的段落不共用纯文本结果。额外工作集有独立上限，
+        // 禁用布局缓存或超过单段预算时仍走原排版。
+        PlainParagraphs current = null;
+        if (plain && layoutLimit > 0 && cachedTextLimit > 0 && doc.diagnostics.isEmpty()
+                && doc.display.indexOf('\n') >= 0
+                && input.text.length() <= Math.min(65536L, (long) layoutLimit * cachedTextLimit)) {
+            current = new PlainParagraphs(attributed.baseStyle, width, policy);
+        }
+        PlainParagraphs previous = current != null && paragraphs != null && paragraphs.matches(current)
+                ? paragraphs : null;
+        List<TextLayout.Line> lines = new ArrayList<>();
         float y = 0, maxWidth = 0;
         for (int start = 0; start <= doc.display.length(); ) {
-            int newline = doc.display.indexOf('\n', start),
-                    end = newline < 0 ? doc.display.length() : newline;
-            ParagraphPlan paragraph = prepareParagraph(doc, attributed, start, end, policy);
-            int lineStart = start;
-            do {
-                FinalLine line = selectFinalLine(doc, paragraph, lineStart, width, policy);
-                lines.add(materialize(doc, line, y));
+            int newline = doc.display.indexOf('\n', start);
+            int end = newline < 0 ? doc.display.length() : newline;
+            String key = current != null && end - start <= cachedTextLimit && current.entries.size() < 2048
+                    ? input.text.substring(doc.logical[start], doc.logical[end]) : null;
+            List<FinalLine> prepared = key == null || previous == null ? null : previous.entries.get(key);
+            int diagnostics = doc.diagnostics.size();
+            if (prepared == null) prepared = shapeParagraph(doc, attributed, start, end, width, policy);
+            int shift = start - prepared.get(0).start;
+            for (FinalLine line : prepared) {
+                lines.add(materialize(doc, line, y, shift));
                 maxWidth = Math.max(maxWidth, line.shaped.width);
                 y += line.height;
-                lineStart = line.end;
-            } while (lineStart < end);
+            }
+            if (key != null && doc.diagnostics.size() == diagnostics) current.entries.put(key, prepared);
             if (newline < 0) break;
             start = end + 1;
         }
+        if (current != null) paragraphs = current;
         return new TextLayout(
                 ceil(maxWidth),
                 ceil(y),
@@ -1591,6 +1606,37 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
                 generation,
                 doc.diagnostics,
                 input).withPolicy(policy);
+    }
+
+    /** 仅复用上一份纯文本的定形结果。硬换行隔开 Bidi 和整形上下文，行的绝对位置每次重新投影。 */
+    private static final class PlainParagraphs {
+        final TextStyle style;
+        final float width;
+        final TextPolicy policy;
+        final Map<String, List<FinalLine>> entries = new HashMap<>();
+
+        PlainParagraphs(TextStyle style, float width, TextPolicy policy) {
+            this.style = style;
+            this.width = width;
+            this.policy = policy;
+        }
+
+        boolean matches(PlainParagraphs next) {
+            return width == next.width && style.equals(next.style) && policy.equals(next.policy);
+        }
+    }
+
+    private List<FinalLine> shapeParagraph(
+            UnicodeText doc, AttributedText attributed, int start, int end, float width, TextPolicy policy) {
+        ParagraphPlan paragraph = prepareParagraph(doc, attributed, start, end, policy);
+        List<FinalLine> result = new ArrayList<>();
+        int position = start;
+        do {
+            FinalLine line = selectFinalLine(doc, paragraph, position, width, policy);
+            result.add(line);
+            position = line.end;
+        } while (position < end);
+        return result;
     }
 
     /** 段落准备建立字体匹配、Bidi 与安全断点；整段宽度只用于候选估算。 */
@@ -1736,23 +1782,21 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
     }
 
     /** 将选定最终行的字形、簇与装饰统一投影回原 TextInput。 */
-    private TextLayout.Line materialize(UnicodeText doc, FinalLine line, float y) {
+    private TextLayout.Line materialize(UnicodeText doc, FinalLine line, float y, int shift) {
         TextInput input = doc.input;
-        int a = line.start, b = line.end;
+        int a = line.start + shift, b = line.end + shift;
         Draft chosen = line.shaped;
         float baseline = y + chosen.ascent;
         List<TextLayout.Glyph> glyphs = new ArrayList<TextLayout.Glyph>();
         List<TextLayout.Cluster> cells = new ArrayList<TextLayout.Cluster>();
         List<TextLayout.Decoration> decorations = new ArrayList<TextLayout.Decoration>();
         Bidi finalDirection = line.direction;
-        Map<Cell, Integer> cellIds = new java.util.IdentityHashMap<Cell, Integer>();
         for (Cell c : chosen.cells) {
-            int id = cells.size();
-            cellIds.put(c, id);
-            int ls = doc.logical[c.start],
-                    le = doc.logical[c.end],
-                    ss = doc.source(c.start),
-                    se = doc.sourceEnd(c.end);
+            c.index = cells.size();
+            int ls = doc.logical[c.start + shift],
+                    le = doc.logical[c.end + shift],
+                    ss = doc.source(c.start + shift),
+                    se = doc.sourceEnd(c.end + shift);
             cells.add(
                     new TextLayout.Cluster(
                             ls,
@@ -1765,7 +1809,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
                             c.advance,
                             c.style,
                             finalDirection != null
-                                    && (finalDirection.getLevelAt(c.start - a) & 1) != 0));
+                                    && (finalDirection.getLevelAt(c.start - line.start) & 1) != 0));
             if (c.style.highlightColor != null)
                 decorations.add(
                         new TextLayout.Decoration(
@@ -1810,27 +1854,30 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         for (Placed g : chosen.glyphs) {
             TextStyle paint = g.cell.style;
             GlyphRasterStyle variant = variant(paint, 1);
+            if (g.bounds == null) {
+                g.bounds = inkBounds(g.source, paint.logicalEm, g.id, variant, doc);
+            }
             glyphs.add(
                     new TextLayout.Glyph(
                             g.source,
                             paint.logicalEm,
                             g.id,
-                            doc.logical[g.cell.start],
-                            doc.logical[g.cell.end],
-                            doc.source(g.cell.start),
-                            doc.sourceEnd(g.cell.end),
+                            doc.logical[g.cell.start + shift],
+                            doc.logical[g.cell.end + shift],
+                            doc.source(g.cell.start + shift),
+                            doc.sourceEnd(g.cell.end + shift),
                             g.x,
                             baseline + paint.baselineShift + g.y,
                             g.advance,
                             g.yAdvance,
                             g.color,
                             g.replacement,
-                            inkBounds(g.source, paint.logicalEm, g.id, variant, doc),
+                            g.bounds,
                             paint.logicalEm,
                             1,
                             variant,
                             paint,
-                            cellIds.get(g.cell)));
+                            g.cell.index));
         }
         return new TextLayout.Line(
                 input.text.substring(doc.logical[a], doc.logical[b]),
@@ -2776,7 +2823,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
     }
 
     private static final class Cell {
-        int start, end, glyphEnd;
+        int start, end, glyphEnd, index;
         final int glyphStart;
         float x, advance;
         TextStyle style;
@@ -2834,6 +2881,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         if (closed) return;
         closed = true;
         layouts.clear();
+        paragraphs = null;
         matching.clear();
         colors.clear();
         ink.clear();
@@ -3054,6 +3102,7 @@ public final class FontTextService implements SceneTextMeasurer, AutoCloseable {
         final float y, yAdvance;
         final boolean color, replacement;
         Cell cell;
+        InkBounds bounds;
 
         Placed(
                 FontSource source,
