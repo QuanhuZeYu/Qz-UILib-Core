@@ -20,6 +20,7 @@ import club.heiqi.uilib.ui.scene.runtime.SceneRuntime;
 public final class SceneNode {
     private final UUID id = UUID.randomUUID();
     private final List<SceneNode> children = new ArrayList<>();
+    private final List<SceneNode> childrenView = Collections.unmodifiableList(children);
     private final List<NodeBinding> bindings = new ArrayList<>();
     private final Map<NodeBinding, Object> declarationState = new IdentityHashMap<>();
     private SceneControl control;
@@ -473,7 +474,7 @@ public final class SceneNode {
     }
 
     public List<SceneNode> children() {
-        return Collections.unmodifiableList(children);
+        return childrenView;
     }
 
     public List<NodeBinding> bindings() {

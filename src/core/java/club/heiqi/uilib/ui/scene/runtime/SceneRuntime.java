@@ -99,6 +99,7 @@ public final class SceneRuntime implements AutoCloseable {
     private boolean inputSampled;
     private long inputNanos;
     private boolean mutation;
+    private boolean refreshingBindings;
     private boolean routing;
     private boolean disposed;
     private long revision;
@@ -332,6 +333,10 @@ public final class SceneRuntime implements AutoCloseable {
 
     /** 局部内容变更影响来源及祖先；共同几何仍由下一批完整控件回调建立。 */
     public void invalidate(SceneNode origin) {
+        invalidateMeasurement(origin, refreshingBindings);
+    }
+
+    private void invalidateMeasurement(SceneNode origin, boolean deferInput) {
         domain.checkAccess();
         inspection.record(origin, SceneInspectionSnapshot.Category.MEASURE);
         semantics.invalidate(origin);
@@ -349,7 +354,8 @@ public final class SceneRuntime implements AutoCloseable {
             mount.measureRevision = next;
         }
         measureRevision++;
-        invalidateArrangement(origin);
+        markArrangement(origin);
+        if (!deferInput) revalidateInput();
     }
 
     public void invalidateGeometry() {
@@ -365,13 +371,21 @@ public final class SceneRuntime implements AutoCloseable {
     }
 
     private void invalidateArrangement(SceneNode origin) {
+        markArrangement(origin);
+        revalidateInput();
+    }
+
+    private void markArrangement(SceneNode origin) {
         domain.checkAccess();
         inspection.record(origin, SceneInspectionSnapshot.Category.ARRANGE);
         clearLogicalModal();
         revision++;
         geometryRevision++;
         inputGeometryReady = false;
-        // attach/move/detach及可见/启用/模态声明生效时取消失活owner，不等下一帧。
+    }
+
+    // 结构、显隐、启用和模态变更立即取消失活 owner，不等下一帧。
+    private void revalidateInput() {
         pointerRouter.revalidate();
         focusRouter.revalidate();
     }
@@ -391,7 +405,7 @@ public final class SceneRuntime implements AutoCloseable {
         semantics.invalidate(origin);
         interactionRevision.set(++interactionClock);
         focusRouter.rangeChanged();
-        invalidate(origin);
+        invalidateMeasurement(origin, false);
     }
 
     private void invalidateRemovedRange(SceneNode formerParent) {
@@ -1028,14 +1042,23 @@ public final class SceneRuntime implements AutoCloseable {
     }
 
     private void refreshNodeDeclarations(List<SceneNode> batch) {
-        for (SceneNode node : batch) {
-            Mount mount = mounts.get(node);
-            if (mount != null) {
-                for (BindingActivation active : mount.bindings) {
-                    active.refresh();
+        // 单批文案/尺寸投影可能涉及整篇文档。每项仍标记各自测量链，
+        // 但只在批末重验一次输入范围；显式范围与交互变更仍同步生效。
+        long before = geometryRevision;
+        refreshingBindings = true;
+        try {
+            for (SceneNode node : batch) {
+                Mount mount = mounts.get(node);
+                if (mount != null) {
+                    for (BindingActivation active : mount.bindings) {
+                        active.refresh();
+                    }
                 }
             }
+        } finally {
+            refreshingBindings = false;
         }
+        if (before != geometryRevision) revalidateInput();
     }
 
     /** 与过渡和物理输入共享的帧采样时刻。 */
