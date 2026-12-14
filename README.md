@@ -2,21 +2,24 @@
 
 独立于 Minecraft 和图形平台的 UI 核心，提供场景、布局、控件、响应式状态与绘制命令。
 
-游戏用户请使用 [Minecraft 发行包](https://github.com/QuanhuZeYu/Qz-UILib/releases/tag/5.0.0-beta3)。
+**安装游戏模组**请下载 [Minecraft 完整安装包](https://github.com/QuanhuZeYu/Qz-UILib#安装)，无需单独下载 Core。
 
 ## 开发接入
 
 ```kotlin
 repositories { mavenCentral() }
 dependencies {
-    implementation("asia.quanhuzeyu.uilib:core:5.0.0-beta3")
+    implementation("asia.quanhuzeyu.uilib:core:5.0.0-beta5")
 }
 ```
 
-默认产物需要 Java 21；Java 8 项目改用 `asia.quanhuzeyu.uilib:core:5.0.0-beta3:java8`。字体、GL、媒体与桌面实现见 [Platform](https://github.com/QuanhuZeYu/Qz-UILib-Platform)。
+默认产物需要 Java 21；Java 8 项目改用 `asia.quanhuzeyu.uilib:core:5.0.0-beta5:java8`。字体、GL、媒体与桌面实现见 [Platform](https://github.com/QuanhuZeYu/Qz-UILib-Platform)。
 
-源码检出后直接运行 `./gradlew build`，自身版本由本仓 Git 标签与工作区状态生成；`./gradlew versionInfo` 显示实际版本。正式发布使用干净工作区上的数字 annotated 标签（如 `5.0.0-beta5`），由 `verifyReleaseVersion` 校验；`-PuilibRepository` 仍指定 `publishWorkspace` 的本地 Maven 目录。
+## 从源码构建
 
-[接口约定](specs/2026-10-07-uilib-core-contract-design.md) · [下载与更新说明](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases/tag/5.0.0-beta3)
+`./gradlew build` 编译同一份 [核心源码](src/core)，分别用 Java 8 和 Java 21 运行广场检查。`./gradlew versionInfo` 显示本仓 Git 版本；`./gradlew publishWorkspace -PuilibRepository=<本地 Maven URI>` 供下游联调。 正式发布前用 `verifyReleaseVersion` 核对工作区和精确的数字 annotated 标签。
 
-[MIT](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.md)
+- [规格目录](specs/README.md) · [场景与交互](src/core/java/club/heiqi/uilib/ui/scene) · [广场示例](src/gallery)
+- [生产构建](build.gradle) · [验证应用](gradle/verification.gradle) · [Maven 与发布资产](gradle/publishing.gradle)
+
+[发行记录](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases) · [MIT](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.md)

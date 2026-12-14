@@ -1,7 +1,10 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 
 buildscript {
-    repositories { mavenCentral(); gradlePluginPortal() }
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
     dependencies { classpath 'com.gradleup.shadow:shadow-gradle-plugin:9.2.2' }
 }
 plugins {
@@ -20,11 +23,17 @@ tasks.withType(AbstractArchiveTask).configureEach {
 group = findProperty('uilibGroup') ?: (version.toString().tokenize('.')[0].toInteger() >= 5 ? 'asia.quanhuzeyu.uilib' : 'club.heiqi.uilib')
 // 从公共镜像解析固定 ICU 坐标。
 repositories {
-    maven { url = uri('https://libraries.minecraft.net'); content { includeModule('com.ibm.icu', 'icu4j') } }
+    maven {
+        url = uri('https://libraries.minecraft.net')
+        content { includeModule('com.ibm.icu', 'icu4j') }
+    }
     mavenCentral()
 }
 
-java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
 
 // 开发编译使用原始内容包；正式成品统一私有重定位，并保留全部动态资源。
 configurations { coreContent }
@@ -37,52 +46,42 @@ dependencies {
     coreContent 'org.jsoup:jsoup:1.19.1'
     coreContent 'org.nibor.autolink:autolink:0.10.0'
 }
-sourceSets {
-    main {
-        java.srcDirs = ['src/core/java']; resources.srcDirs = ['src/core/resources']
-        compileClasspath = configurations.coreContent
-        runtimeClasspath = output + compileClasspath
-    }
-    legacy {
-        java.srcDirs = ['src/core/java']; resources.srcDirs = ['src/core/resources']
-        compileClasspath = configurations.coreContent
-        runtimeClasspath = output + compileClasspath
-    }
-    gallery {
-        java.srcDirs = ['src/gallery/java']; resources.srcDirs = ['src/gallery/resources', 'src/mediaTest/resources']
-        compileClasspath = sourceSets.legacy.output
-        runtimeClasspath = output + compileClasspath
-    }
-    testSupport {
-        java.srcDirs = ['src/testSupport/java']
-        compileClasspath = files(); runtimeClasspath = output
-    }
-    testHost {
-        java.srcDirs = ['src/testHost/java']
-        compileClasspath = sourceSets.legacy.output; runtimeClasspath = output + compileClasspath
-    }
-    galleryVerification {
-        java.srcDirs = ['src/galleryVerification/java']; resources.srcDirs = ['src/galleryVerification/resources']
-        compileClasspath = sourceSets.legacy.output + sourceSets.testSupport.output + sourceSets.gallery.output + configurations.coreContent
-        runtimeClasspath = output + compileClasspath
-    }
-    test { java.setSrcDirs([]); resources.setSrcDirs([]) }
+
+[sourceSets.main, sourceSets.create('legacy')].each { sources ->
+    sources.java.setSrcDirs(['src/core/java'])
+    sources.resources.setSrcDirs(['src/core/resources'])
+    sources.compileClasspath = configurations.coreContent
+    sources.runtimeClasspath = sources.output + sources.compileClasspath
 }
 tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'; options.compilerArgs += ['-proc:none']
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none']
     options.release = name == 'compileJava' ? 21 : 8
+}
+
+def notices = copySpec {
+    from 'LICENSE'
+    from('THIRD-PARTY-NOTICES.md') { into 'META-INF' }
 }
 tasks.named('jar', Jar) {
     archiveClassifier = 'development'
-    from('LICENSE'); from('THIRD-PARTY-NOTICES.md') { into 'META-INF' }
+    with notices
+}
+tasks.named('sourcesJar') { with notices }
+tasks.register('legacyDevelopmentJar', Jar) {
+    archiveClassifier = 'development-java8'
+    from sourceSets.legacy.output
+    with notices
 }
 tasks.named('shadowJar') { enabled = false }
 def contentPackages = ['com.ibm.icu', 'org.yaml.snakeyaml', 'org.commonmark', 'org.jsoup', 'org.nibor.autolink']
 def coreArtifact = { String taskName, String classifier, String sourceName ->
     tasks.register(taskName, ShadowJar) {
-        group = 'build'; archiveBaseName = 'qz_uilib'; archiveClassifier = classifier
+        group = 'build'
+        archiveBaseName = 'qz_uilib'
+        archiveClassifier = classifier
         from sourceSets[sourceName].output
-        from('LICENSE'); from('THIRD-PARTY-NOTICES.md') { into 'META-INF' }
+        with notices
         configurations = [project.configurations.coreContent]
         enableAutoRelocation = false
         contentPackages.each { relocate it, 'club.heiqi.uilib.shadow.' + it }
@@ -92,200 +91,7 @@ def coreArtifact = { String taskName, String classifier, String sourceName ->
 }
 def coreJar = coreArtifact('coreJar', 'core', 'main')
 def coreLegacyJar = coreArtifact('coreLegacyJar', 'core-java8', 'legacy')
-def legacyDevelopmentJar = tasks.register('legacyDevelopmentJar', Jar) {
-    archiveClassifier = 'development-java8'; from sourceSets.legacy.output
-    from('LICENSE'); from('THIRD-PARTY-NOTICES.md') { into 'META-INF' }
-}
-def galleryJar = tasks.register('galleryJar', Jar) {
-    group = 'verification'; archiveClassifier = 'gallery'; from sourceSets.gallery.output
-    from('LICENSE')
-}
-// 验证附件独立携带所用资源的许可原文。
-def verificationNotices = copySpec {
-    from('src/core/resources') {
-        include 'assets/qz_uilib/unicode/emoji17/LICENSE.txt', 'assets/qz_uilib/math/catalog/LICENSE-KaTeX.txt'
-    }
-    from('src/galleryVerification/THIRD-PARTY-NOTICES.md') { into 'META-INF' }
-}
-// 独立打包测试消费者，供其他仓的验证任务使用。
-def verificationJar = tasks.register('verificationJar', Jar) {
-    group = 'verification'; archiveClassifier = 'verification'
-    from sourceSets.testSupport.output, sourceSets.testHost.output, sourceSets.galleryVerification.output
-    from('LICENSE'); with verificationNotices
-}
-tasks.named('assemble') { dependsOn coreJar, coreLegacyJar, legacyDevelopmentJar }
-tasks.named('sourcesJar') { from('LICENSE'); from('THIRD-PARTY-NOTICES.md') { into 'META-INF' } }
-def gallerySourcesJar = tasks.register('gallerySourcesJar', Jar) {
-    archiveBaseName = 'gallery'; archiveClassifier = 'sources'; from sourceSets.gallery.allSource
-    from('LICENSE'); from('THIRD-PARTY-NOTICES.md') { into 'META-INF' }
-}
-def verificationSourcesJar = tasks.register('verificationSourcesJar', Jar) {
-    archiveBaseName = 'core-verification'; archiveClassifier = 'sources'
-    from sourceSets.testSupport.allSource, sourceSets.testHost.allSource, sourceSets.galleryVerification.allSource
-    from('LICENSE'); with verificationNotices
-}
-def coreJavadoc = tasks.register('coreJavadoc', Javadoc) {
-    source = sourceSets.main.allJava
-    classpath = sourceSets.main.compileClasspath
-    destinationDir = layout.buildDirectory.dir('docs/javadoc/' + name).get().asFile
-    options.encoding = 'UTF-8'; options.addStringOption('Xdoclint:none', '-quiet')
-}
-def galleryJavadoc = tasks.register('galleryJavadoc', Javadoc) {
-    source = sourceSets.gallery.allJava
-    classpath = sourceSets.gallery.compileClasspath
-    dependsOn sourceSets.gallery.classesTaskName
-    destinationDir = layout.buildDirectory.dir('docs/javadoc/' + name).get().asFile
-    options.encoding = 'UTF-8'; options.addStringOption('Xdoclint:none', '-quiet')
-}
-def verificationJavadoc = tasks.register('verificationJavadoc', Javadoc) {
-    source sourceSets.testSupport.allJava, sourceSets.testHost.allJava, sourceSets.galleryVerification.allJava
-    classpath = sourceSets.testSupport.compileClasspath + sourceSets.testHost.compileClasspath + sourceSets.galleryVerification.compileClasspath
-    dependsOn sourceSets.testSupport.classesTaskName, sourceSets.testHost.classesTaskName, sourceSets.galleryVerification.classesTaskName
-    destinationDir = layout.buildDirectory.dir('docs/javadoc/' + name).get().asFile
-    options.encoding = 'UTF-8'; options.addStringOption('Xdoclint:none', '-quiet')
-}
-def javadocJar = { String taskName, String baseName, javadocTask ->
-    tasks.register(taskName, Jar) {
-        archiveBaseName = baseName; archiveClassifier = 'javadoc'; from javadocTask
-        from('LICENSE'); from('THIRD-PARTY-NOTICES.md') { into 'META-INF' }
-    }
-}
-def coreJavadocJar = javadocJar('coreJavadocJar', 'Qz-UILib-Core', coreJavadoc)
-def galleryJavadocJar = javadocJar('galleryJavadocJar', 'gallery', galleryJavadoc)
-def verificationJavadocJar = javadocJar('verificationJavadocJar', 'core-verification', verificationJavadoc)
-// check 统一运行广场验证应用，空 JUnit 任务关闭。
-tasks.named('test', Test) { enabled = false; group = null }
+tasks.named('assemble') { dependsOn coreJar, coreLegacyJar, 'legacyDevelopmentJar' }
 
-// 同盘 classpath 转为相对路径，以适配 Windows Java8 launcher 的中文路径解析。
-tasks.withType(JavaExec).configureEach {
-    doFirst {
-        def base = workingDir.toPath()
-        def entries = classpath.files.collect {
-            def entry = it.toPath()
-            entry.root == base.root ? base.relativize(entry).toString() : entry.toString()
-        }
-        classpath = files()
-        jvmArgs '-cp', entries.join(File.pathSeparator)
-    }
-}
-
-// 同一检查目录只启动一个应用；Java21 另从正式 core Jar 运行，验证目标和产物隔离。
-def galleryChecks = [8, 21].collect { target ->
-    def artifact = target == 8 ? coreLegacyJar : coreJar
-    tasks.register(target == 8 ? 'galleryVerify' : 'galleryVerifyJava21', JavaExec) {
-        group = 'verification'; description = '运行广场核心检查并保存具名结果（Java' + target + '）'
-        mainClass = 'club.heiqi.uilib.testing.gallery.verification.CoreGalleryVerification'
-        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(target) }
-        dependsOn verificationJar, galleryJar, artifact
-        classpath = target == 8 ? sourceSets.galleryVerification.runtimeClasspath
-                : sourceSets.galleryVerification.output + sourceSets.testSupport.output + sourceSets.gallery.output + files(artifact)
-        jvmArgs '-Dfile.encoding=UTF-8'; maxHeapSize = '1g'
-        systemProperty 'java.awt.headless', 'true'
-        doFirst {
-            def reportDirectory = layout.buildDirectory.dir('reports/gallery-java' + target).get().asFile
-            // Java8 报告路径相对任务目录传入，以适配 Windows 中文路径解析。
-            systemProperty 'uilib.verification.report', target == 8
-                    ? workingDir.toPath().relativize(reportDirectory.toPath()).toString() : reportDirectory.absolutePath
-            systemProperty 'uilib.verification.core', project.relativePath(artifact.get().archiveFile.get().asFile)
-            if (providers.gradleProperty('galleryChecks').isPresent()) args providers.gradleProperty('galleryChecks').get().split(',') as List
-        }
-    }
-}
-tasks.named('check') { setDependsOn(galleryChecks) }
-
-// Central 与 Release Maven ZIP 复用 POM 元数据；测试消费者只随 ZIP 分发。
-def pomMetadata = { pom, String artifactName, String description ->
-    pom.name.set('Qz-UILib ' + artifactName)
-    pom.description.set(description)
-    pom.url.set('https://github.com/QuanhuZeYu/Qz-UILib-Core')
-    pom.licenses {
-        license {
-            delegate.name.set('MIT License')
-            url.set('https://opensource.org/licenses/MIT')
-            distribution.set('repo')
-        }
-    }
-    pom.developers {
-        developer {
-            delegate.id.set('QuanhuZeYu')
-            delegate.name.set('QuanhuZeYu')
-        }
-    }
-    pom.scm {
-        connection.set('scm:git:https://github.com/QuanhuZeYu/Qz-UILib-Core.git')
-        developerConnection.set('scm:git:ssh://git@github.com/QuanhuZeYu/Qz-UILib-Core.git')
-        url.set('https://github.com/QuanhuZeYu/Qz-UILib-Core')
-    }
-}
-def releaseStage = layout.buildDirectory.dir('release/maven')
-publishing {
-    publications {
-        core(MavenPublication) {
-            artifactId = 'core'; artifact(coreJar) { classifier = null }
-            artifact(coreLegacyJar) { classifier = 'java8' }
-            artifact(tasks.named('jar')) { classifier = 'development' }
-            artifact(legacyDevelopmentJar) { classifier = 'development-java8' }
-            artifact(tasks.named('sourcesJar')) { classifier = 'sources' }
-            artifact(coreJavadocJar) { classifier = 'javadoc' }
-            pom { pomMetadata(delegate, 'core', '无 Minecraft 前提的 UILib 核心；Java21 与 Java8 正式产物、开发与源码。') }
-        }
-        gallery(MavenPublication) {
-            artifactId = 'gallery'; artifact(galleryJar) { classifier = null }
-            artifact(gallerySourcesJar) { classifier = 'sources' }
-            artifact(galleryJavadocJar) { classifier = 'javadoc' }
-            pom { pomMetadata(delegate, 'gallery', 'UILib 共享广场测试消费者，不进入正式发行；仅随 Release Maven ZIP 供 CI 消费。') }
-        }
-        verification(MavenPublication) {
-            artifactId = 'core-verification'; artifact(verificationJar) { classifier = null }
-            artifact(verificationSourcesJar) { classifier = 'sources' }
-            artifact(verificationJavadocJar) { classifier = 'javadoc' }
-            pom { pomMetadata(delegate, 'core-verification', 'UILib 核心验证测试消费者，不进入正式发行；仅随 Release Maven ZIP 供 CI 消费。') }
-        }
-    }
-    repositories {
-        maven {
-            name = 'Workspace'
-            url = uri(findProperty('uilibRepository') ?: layout.buildDirectory.dir('repository').get().asFile)
-            if (url.scheme != 'file') throw new GradleException('Workspace仅写入本地Maven目录')
-        }
-        maven {
-            name = 'ReleaseStage'
-            url = uri(releaseStage.get().asFile)
-        }
-    }
-}
-// Central 与本地 ZIP 共用这一套签名入口；没有密钥时本地 build/releaseAssets 保持可用。
-def signingInMemoryKey = findProperty('signingInMemoryKey') ?: findProperty('signingKey') ?: System.getenv('ORG_GRADLE_PROJECT_signingInMemoryKey') ?: System.getenv('SIGNING_KEY')
-def signingInMemoryKeyId = findProperty('signingInMemoryKeyId') ?: System.getenv('ORG_GRADLE_PROJECT_signingInMemoryKeyId')
-def signingInMemoryKeyPassword = findProperty('signingInMemoryKeyPassword') ?: findProperty('signingPassword') ?: System.getenv('ORG_GRADLE_PROJECT_signingInMemoryKeyPassword') ?: System.getenv('SIGNING_PASSWORD') ?: ''
-if (signingInMemoryKey) {
-    signing {
-        useInMemoryPgpKeys(signingInMemoryKeyId as String, signingInMemoryKey as String, signingInMemoryKeyPassword as String)
-        sign publishing.publications
-    }
-}
-mavenPublishing { publishToMavenCentral(false) }
-tasks.withType(PublishToMavenRepository).matching { it.repository?.name == 'mavenCentral' }.configureEach {
-    // 只约束 Central，Workspace 与 ReleaseStage 仍保留完整测试消费者。
-    onlyIf('Central 只发布生产 publication') { publication.name in ['core'] }
-    doFirst { if (!signingInMemoryKey) throw new GradleException('Maven Central 发布缺少 signingInMemoryKey（或 SIGNING_KEY）') }
-}
-tasks.register('publishWorkspace') {
-    group = 'publishing'; description = '把明确版本的核心、开发与测试消费者写入本地Maven仓'
-    dependsOn tasks.withType(PublishToMavenRepository).matching { it.repository?.name == 'Workspace' }
-}
-// 从本次发布阶段目录收集资产，保持版本与本次构建一致。
-def prepareReleaseStage = tasks.register('prepareReleaseStage', Delete) {
-    delete releaseStage
-}
-tasks.withType(PublishToMavenRepository).matching { it.repository?.name == 'ReleaseStage' }.configureEach {
-    dependsOn prepareReleaseStage
-}
-tasks.register('releaseAssets', Zip) {
-    group = 'publishing'; description = '把本次版本的 Maven 布局写成固定名发布 ZIP'
-    dependsOn tasks.withType(PublishToMavenRepository).matching { it.repository?.name == 'ReleaseStage' }
-    archiveFileName = "qz-uilib-core-${project.version}-maven.zip"
-    destinationDirectory = layout.buildDirectory.dir('release')
-    from releaseStage
-    if (signingInMemoryKey) dependsOn tasks.withType(org.gradle.plugins.signing.Sign)
-}
+apply from: 'gradle/verification.gradle'
+apply from: 'gradle/publishing.gradle'

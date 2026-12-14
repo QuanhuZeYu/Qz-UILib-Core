@@ -1,0 +1,110 @@
+// 广场与验证消费者独立打包；验证应用同时覆盖 Java 8 源集和 Java 21 正式制品。
+sourceSets {
+    gallery {
+        java.srcDirs = ['src/gallery/java']
+        resources.srcDirs = ['src/gallery/resources', 'src/mediaTest/resources']
+        compileClasspath = sourceSets.legacy.output
+        runtimeClasspath = output + compileClasspath
+    }
+    testSupport {
+        java.srcDirs = ['src/testSupport/java']
+        compileClasspath = files()
+        runtimeClasspath = output
+    }
+    testHost {
+        java.srcDirs = ['src/testHost/java']
+        compileClasspath = sourceSets.legacy.output
+        runtimeClasspath = output + compileClasspath
+    }
+    galleryVerification {
+        java.srcDirs = ['src/galleryVerification/java']
+        resources.srcDirs = ['src/galleryVerification/resources']
+        compileClasspath = sourceSets.legacy.output + sourceSets.testSupport.output + sourceSets.gallery.output + configurations.coreContent
+        runtimeClasspath = output + compileClasspath
+    }
+    test {
+        java.setSrcDirs([])
+        resources.setSrcDirs([])
+    }
+}
+
+def galleryJar = tasks.register('galleryJar', Jar) {
+    group = 'verification'
+    archiveClassifier = 'gallery'
+    from sourceSets.gallery.output
+    from('LICENSE')
+}
+// 验证附件独立携带所用资源的许可原文。
+def verificationNotices = copySpec {
+    from('src/core/resources') {
+        include 'assets/qz_uilib/unicode/emoji17/LICENSE.txt', 'assets/qz_uilib/math/catalog/LICENSE-KaTeX.txt'
+    }
+    from('src/galleryVerification/THIRD-PARTY-NOTICES.md') { into 'META-INF' }
+}
+// 独立打包测试消费者，供其他仓的验证任务使用。
+def verificationJar = tasks.register('verificationJar', Jar) {
+    group = 'verification'
+    archiveClassifier = 'verification'
+    from sourceSets.testSupport.output, sourceSets.testHost.output, sourceSets.galleryVerification.output
+    from 'LICENSE'
+    with verificationNotices
+}
+tasks.register('gallerySourcesJar', Jar) {
+    archiveBaseName = 'gallery'
+    archiveClassifier = 'sources'
+    from sourceSets.gallery.allSource
+    from 'LICENSE'
+    from('THIRD-PARTY-NOTICES.md') { into 'META-INF' }
+}
+tasks.register('verificationSourcesJar', Jar) {
+    archiveBaseName = 'core-verification'
+    archiveClassifier = 'sources'
+    from sourceSets.testSupport.allSource, sourceSets.testHost.allSource, sourceSets.galleryVerification.allSource
+    from 'LICENSE'
+    with verificationNotices
+}
+
+// check 统一运行广场验证应用，空 JUnit 任务关闭。
+tasks.named('test', Test) {
+    enabled = false
+    group = null
+}
+
+// 同盘 classpath 转为相对路径，以适配 Windows Java8 launcher 的中文路径解析。
+tasks.withType(JavaExec).configureEach {
+    doFirst {
+        def base = workingDir.toPath()
+        def entries = classpath.files.collect {
+            def entry = it.toPath()
+            entry.root == base.root ? base.relativize(entry).toString() : entry.toString()
+        }
+        classpath = files()
+        jvmArgs '-cp', entries.join(File.pathSeparator)
+    }
+}
+
+// 同一检查目录只启动一个应用；Java21 另从正式 core Jar 运行，验证目标和产物隔离。
+def galleryChecks = [8, 21].collect { target ->
+    def artifact = tasks.named(target == 8 ? 'coreLegacyJar' : 'coreJar', Jar)
+    tasks.register(target == 8 ? 'galleryVerify' : 'galleryVerifyJava21', JavaExec) {
+        group = 'verification'
+        description = '运行广场核心检查并保存具名结果（Java' + target + '）'
+        mainClass = 'club.heiqi.uilib.testing.gallery.verification.CoreGalleryVerification'
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(target) }
+        dependsOn verificationJar, galleryJar, artifact
+        classpath = target == 8 ? sourceSets.galleryVerification.runtimeClasspath
+                : sourceSets.galleryVerification.output + sourceSets.testSupport.output + sourceSets.gallery.output + files(artifact)
+        jvmArgs '-Dfile.encoding=UTF-8'
+        maxHeapSize = '1g'
+        systemProperty 'java.awt.headless', 'true'
+        doFirst {
+            def reportDirectory = layout.buildDirectory.dir('reports/gallery-java' + target).get().asFile
+            // Java8 报告路径相对任务目录传入，以适配 Windows 中文路径解析。
+            systemProperty 'uilib.verification.report', target == 8
+                    ? workingDir.toPath().relativize(reportDirectory.toPath()).toString() : reportDirectory.absolutePath
+            systemProperty 'uilib.verification.core', project.relativePath(artifact.get().archiveFile.get().asFile)
+            if (providers.gradleProperty('galleryChecks').isPresent()) args providers.gradleProperty('galleryChecks').get().split(',') as List
+        }
+    }
+}
+tasks.named('check') { setDependsOn(galleryChecks) }
