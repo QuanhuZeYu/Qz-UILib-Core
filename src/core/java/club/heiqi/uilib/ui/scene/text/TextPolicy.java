@@ -43,6 +43,8 @@ public final class TextPolicy {
     public static final TextPolicy SINGLE_LINE =
             new TextPolicy(Direction.AUTO, Wrap.NONE, "und", 0, 0, HardBreak.MARKER);
 
+    private final int hash;
+
     public TextPolicy(
             Direction direction, Wrap wrap, String language, float tabSize, float lineHeight) {
         this(direction, wrap, language, tabSize, lineHeight, HardBreak.PRESERVE);
@@ -65,6 +67,7 @@ public final class TextPolicy {
                 || lineHeight < 0) throw new IllegalArgumentException("制表位和行高必须为有限非负数");
         this.tabSize = tabSize;
         this.lineHeight = lineHeight;
+        hash = Objects.hash(direction, wrap, this.language, tabSize, lineHeight, hardBreak);
     }
 
     @Override
@@ -81,6 +84,6 @@ public final class TextPolicy {
 
     @Override
     public int hashCode() {
-        return Objects.hash(direction, wrap, language, tabSize, lineHeight, hardBreak);
+        return hash;
     }
 }

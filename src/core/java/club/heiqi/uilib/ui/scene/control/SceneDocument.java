@@ -96,7 +96,10 @@ public final class SceneDocument {
                                 if (node.runtime() != null) node.runtime().invalidate(node);
                             }
                         }));
-        root.bind(NodeBinding.value(theme, (node, value) -> node.style(value.textStyle)));
+        root.bind(NodeBinding.value(theme, (node, value) -> {
+            control.base = value.textStyle;
+            node.style(value.textStyle);
+        }));
         root.bind(
                 NodeBinding.repeat(
                         () -> content.get().inlineContents(),
@@ -184,8 +187,10 @@ public final class SceneDocument {
         }
 
         TextContent.Resolved get() {
-            TextContent current = source.get();
-            TextStyle base = theme.get().textStyle;
+            return resolve(source.get(), theme.get().textStyle);
+        }
+
+        TextContent.Resolved resolve(TextContent current, TextStyle base) {
             if (current != declaration || !base.equals(style)) {
                 value = current.resolve(base);
                 declaration = current;
@@ -264,6 +269,7 @@ public final class SceneDocument {
         club.heiqi.uilib.ui.scene.text.TableContent.Alignment alignment =
                 club.heiqi.uilib.ui.scene.text.TableContent.Alignment.DEFAULT;
         TextContent declaration;
+        TextStyle base;
         // 当前已解析的交互声明，供链接身份核验；布局与呈现另按当次请求准备。
         TextContent interactionDeclaration;
         final ScopedResolved shared;
@@ -292,7 +298,8 @@ public final class SceneDocument {
 
         private void resolveContent() {
             if (declaration == null) throw new IllegalStateException("文档尚未激活");
-            TextContent.Resolved current = shared.get();
+            // 段落只消费绑定已经结算的声明与主题；滚动不再重复派生标题和表头样式。
+            TextContent.Resolved current = shared.resolve(declaration, base);
             if (current != resolved) {
                 resolved = current;
                 interactionDeclaration = declaration;

@@ -131,7 +131,10 @@ final class BatchTextMeasurer implements SceneTextMeasurer {
 
         @Override
         public int hashCode() {
-            return Objects.hash(content, style, width, policy);
+            int hash = 31 + content.hashCode();
+            hash = 31 * hash + Objects.hashCode(style);
+            hash = 31 * hash + Double.hashCode(width);
+            return 31 * hash + Objects.hashCode(policy);
         }
     }
 }

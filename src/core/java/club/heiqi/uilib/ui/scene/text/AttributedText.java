@@ -123,7 +123,8 @@ public final class AttributedText {
 
     /** 值键保留完整来源与定位事实，前景色由当前声明提供。 */
     public static final class PositionKey {
-        final List<Object> facts = new ArrayList<Object>();
+        private final List<Object> facts = new ArrayList<>();
+        private final int hash;
 
         private PositionKey(AttributedText text) {
             facts.add(text.originalText);
@@ -146,12 +147,13 @@ public final class AttributedText {
                 facts.add(Arrays.asList(d.kind, d.sourceStart, d.sourceEnd, d.message));
             for (InlineBox b : text.inlineBoxes())
                 facts.add(Arrays.asList(b.offset, b.width, b.height, b.baseline));
+            hash = facts.hashCode();
         }
 
         @Override public boolean equals(Object other) {
-            return other instanceof PositionKey && facts.equals(((PositionKey) other).facts);
+            return other == this || other instanceof PositionKey && facts.equals(((PositionKey) other).facts);
         }
-        @Override public int hashCode() { return facts.hashCode(); }
+        @Override public int hashCode() { return hash; }
     }
 
     /** 用紧凑快照区分原输入单位、解码映射与语法范围。 */
