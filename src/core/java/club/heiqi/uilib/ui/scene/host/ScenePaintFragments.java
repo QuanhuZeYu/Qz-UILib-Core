@@ -16,6 +16,7 @@ import java.util.Map;
 final class ScenePaintFragments {
     static final class Fragment {
         PaintPlan content, childOverlay, after, overlay, tooltip;
+        SceneGeometryView local;
         SceneNode fallbackChild;
         boolean paintChildren;
     }
@@ -30,13 +31,16 @@ final class ScenePaintFragments {
     final List<Capture> captures = new ArrayList<>();
     final long revision, metrics;
     boolean presenceCaptured, mainPlanCollected;
-    private final Map<SceneNode, Fragment> fragments = new IdentityHashMap<>();
+    private final Map<SceneNode, Fragment> fragments;
     private final Map<SceneNode, List<Capture>> owners = new IdentityHashMap<>();
     private final Map<SceneNode, Capture> roots = new IdentityHashMap<>();
-    private final Map<SceneNode, SceneGeometryView> locals = new IdentityHashMap<>();
 
     ScenePaintFragments(SceneGeometryView geometry, long revision, long metrics, List<SceneNode> candidates) {
-        this.geometry = geometry; this.revision = revision; this.metrics = metrics; groups = geometry.groups();
+        this.geometry = geometry;
+        this.revision = revision;
+        this.metrics = metrics;
+        groups = geometry.groups();
+        fragments = new IdentityHashMap<>(geometry.ordered().size());
         for (SceneNode node : candidates) if (geometry.get(node) != null) {
             Capture capture = new Capture(node); roots.put(node, capture); captures.add(capture);
         }
@@ -61,13 +65,14 @@ final class ScenePaintFragments {
     }
     Fragment get(SceneNode node) { return fragments.computeIfAbsent(node, ignored -> new Fragment()); }
 
-    SceneGeometryView local(SceneNode node, SceneGeometryView fallback) {
-        SceneGeometryView known = locals.get(node);
-        if (known != null) return known;
+    SceneGeometryView local(Fragment fragment, SceneNode node, SceneGeometryView fallback) {
+        if (fragment.local != null) return fragment.local;
         SceneGeometryView world = geometry.get(node) == null ? fallback.world() : geometry.world();
         SceneGeometryView local = world.asControl(node);
         SceneGeometryView.Entry entry = world.get(node);
-        SceneGeometryView.Entry own = entry.projected(entry.transform, ownClip(entry)).in(entry.inverse, true);
+        SceneGeometryView.Entry projected = entry.projected(entry.transform, ownClip(entry));
+        SceneGeometryView.Entry own = projected.box == projected.layoutBox && entry.transform.identity()
+                ? projected : projected.in(entry.inverse, true);
         // 捕获原始局部画面，组合主绘与退场时再施加外层 clip。
         // ordered/world 保留当批完整输入事实，hover 沿用原投影。
         SceneGeometryView result = new SceneGeometryView() {
@@ -85,7 +90,8 @@ final class ScenePaintFragments {
             public boolean layerSourceAvailable(SceneNode candidate) { return local.layerSourceAvailable(candidate); }
             public club.heiqi.uilib.ui.scene.control.SceneLayer.Policy layerPolicy(SceneNode candidate) { return local.layerPolicy(candidate); }
         };
-        locals.put(node, result); return result;
+        fragment.local = result;
+        return result;
     }
     static SceneClipRegion ownClip(SceneGeometryView.Entry entry) {
         SceneClipRegion clip = entry.ownWorldClip;

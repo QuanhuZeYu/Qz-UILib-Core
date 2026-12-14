@@ -124,7 +124,7 @@ final class ScenePaintCollector {
             open.push(entry.node);
             ScenePaintFragments.Fragment fragment = fragments.get(entry.node);
             if (fragment.content == null) {
-                SceneGeometryView local = fragments.local(entry.node, geometry);
+                SceneGeometryView local = fragments.local(fragment, entry.node, geometry);
                 PaintPlanBuilder own = new PaintPlanBuilder();
                 if (entry.node.control() == null) {
                     paintUncontrolled(local.get(entry.node), own);
@@ -142,6 +142,7 @@ final class ScenePaintCollector {
             }
             if (fragment.fallbackChild != null) captured.add(fragment.fallbackChild);
             if (!fragment.paintChildren) for (SceneNode child : entry.node.children()) captured.add(child);
+            if (fragment.content.commands().isEmpty() && fragment.childOverlay == null) continue;
             PaintPlan.Transformation affine = PaintPlan.transformation(entry.transform, entry.worldClip);
             PaintPlan.Presentation projection = projection(entry.node, opacityStop);
             append(content, affine.apply(projection.apply(fragment.content)));
@@ -163,10 +164,12 @@ final class ScenePaintCollector {
             if (entry.node.control() == null) continue;
             if (fragment.overlay == null) {
                 PaintPlanBuilder ownOverlay = new PaintPlanBuilder();
-                entry.node.control().paintOverlay(entry.node, fragments.local(entry.node, geometry), ownOverlay, text);
+                entry.node.control().paintOverlay(entry.node, fragments.local(fragment, entry.node, geometry), ownOverlay, text);
                 fragment.overlay = ownOverlay.build();
             }
-            append(overlay, worldPlan(entry, opacity(entry.node, fragment.overlay, opacityStop)));
+            if (!fragment.overlay.commands().isEmpty()) {
+                append(overlay, worldPlan(entry, opacity(entry.node, fragment.overlay, opacityStop)));
+            }
             PaintPlan childOverlay = childOverlays.get(entry.node);
             if (childOverlay != null) append(overlay, childOverlay);
             LayoutBox visible=entry.clip==null?entry.box:entry.box.intersect(entry.clip);
@@ -301,11 +304,13 @@ final class ScenePaintCollector {
             ScenePaintFragments.Fragment fragment = fragments.get(node);
             if (fragment.after == null) {
                 PaintPlanBuilder own = new PaintPlanBuilder();
-                node.control().paintAfterChildren(node, fragments.local(node, geometry), own);
+                node.control().paintAfterChildren(node, fragments.local(fragment, node, geometry), own);
                 fragment.after = own.build();
             }
-            SceneGeometryView.Entry entry = geometry.get(node);
-            append(target, worldPlan(entry, opacity(node, fragment.after, opacityStop)));
+            if (!fragment.after.commands().isEmpty()) {
+                SceneGeometryView.Entry entry = geometry.get(node);
+                append(target, worldPlan(entry, opacity(node, fragment.after, opacityStop)));
+            }
         }
     }
 
@@ -336,7 +341,8 @@ final class ScenePaintCollector {
     }
 
     private static void append(PaintPlanBuilder target, PaintPlan plan) {
-        for (PaintCommand command : plan.commands()) target.add(command);
+        List<PaintCommand> commands = plan.commands();
+        for (int i = 0; i < commands.size(); i++) target.add(commands.get(i));
     }
 
     private static Set<SceneNode> identitySet() {

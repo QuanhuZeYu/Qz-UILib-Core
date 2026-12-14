@@ -1,10 +1,12 @@
 package club.heiqi.uilib.ui.scene.paint;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
 public final class PaintPlanBuilder {
+    private static final PaintPlan EMPTY = new PaintPlan(Collections.emptyList());
     private final List<PaintCommand> commands = new ArrayList<>();
 
     public PaintPlanBuilder add(PaintCommand command) {
@@ -17,6 +19,6 @@ public final class PaintPlanBuilder {
     }
 
     public PaintPlan build() {
-        return new PaintPlan(commands);
+        return commands.isEmpty() ? EMPTY : new PaintPlan(commands);
     }
 }
