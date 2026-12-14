@@ -1249,18 +1249,7 @@ public final class SceneRuntime implements AutoCloseable {
 
     public boolean interactive(SceneNode node) {
         checkAlive();
-        if (!locallyInteractive(node)) {
-            return false;
-        }
-        for (SceneNode cursor = node; cursor != null; cursor = cursor.parent()) {
-            if (layerPolicy(cursor) != null) {
-                if (inputGeometry == null
-                        || inputGeometryReady && inputGeometry.get(node) == null) {
-                    return false;
-                }
-                break;
-            }
-        }
+        if (!locallyInteractive(node, true)) return false;
         SceneNode modal = activeModal();
         if (modal != null) {
             for (SceneNode cursor = node; cursor != null; cursor = cursor.parent()) {
@@ -1275,6 +1264,10 @@ public final class SceneRuntime implements AutoCloseable {
 
     /** 被模态覆盖仍可保留恢复资格，显隐/禁用失活则立即取消；不把隔离当作禁用。 */
     boolean locallyInteractive(SceneNode node) {
+        return locallyInteractive(node, false);
+    }
+
+    private boolean locallyInteractive(SceneNode node, boolean requireLayerEntry) {
         domain.checkAccess();
         if (!mounts.containsKey(node)) {
             return false;
@@ -1282,14 +1275,17 @@ public final class SceneRuntime implements AutoCloseable {
         for (SceneNode cursor = node; cursor != null; cursor = cursor.parent()) {
             if (!cursor.enabled() || !cursor.visible() || cursor.destroyed()) {
                 return false;
-            } else {
-                SceneLayer.Policy policy = layerPolicy(cursor);
-                if (policy != null
-                        && (policy.participation == SceneLayer.Participation.PASSIVE
-                                || inputGeometryReady
-                                        && !inputGeometry.layerSourceAvailable(cursor))) {
-                    return false;
-                }
+            }
+            SceneLayer.Policy policy = layerPolicy(cursor);
+            if (policy == null) continue;
+            if (policy.participation == SceneLayer.Participation.PASSIVE
+                    || inputGeometryReady && !inputGeometry.layerSourceAvailable(cursor)) {
+                return false;
+            }
+            // 同一次祖先检查中确认层内目标已定位，恢复资格仍只看局部状态。
+            if (requireLayerEntry && (inputGeometry == null
+                    || inputGeometryReady && inputGeometry.get(node) == null)) {
+                return false;
             }
         }
         return true;
@@ -2327,7 +2323,8 @@ public final class SceneRuntime implements AutoCloseable {
 
     public List<SceneNode> scrollDecorations(SceneNode host) {
         domain.checkAccess();
-        return Collections.unmodifiableList(scrollDecorations.nodes(host));
+        List<SceneNode> bars = scrollDecorations.nodes(host);
+        return bars.isEmpty() ? Collections.emptyList() : Collections.unmodifiableList(bars);
     }
 
     public boolean hasExplicitScrollbar(SceneNode host, SceneNode.Axis axis) {

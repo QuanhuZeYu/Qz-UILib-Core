@@ -9,11 +9,8 @@ import club.heiqi.uilib.ui.scene.runtime.SceneRuntime;
 /** 按同代几何逆绘制序查找，子节点按自身区域与祖先裁剪核验。 */
 public final class SceneHitTester {
     public SceneNode hit(SceneRuntime runtime, SceneGeometryView geometry, int x, int y) {
-        return hit(runtime, geometry, x, y, false);
-    }
-
-    public SceneNode hitScroll(SceneRuntime runtime, SceneGeometryView geometry, int x, int y) {
-        return hit(runtime, geometry, x, y, true);
+        Target target = target(runtime, geometry, x, y);
+        return target == null ? null : target.node;
     }
 
     public SceneNode passive(SceneRuntime runtime, SceneGeometryView geometry, int x, int y) {
@@ -55,50 +52,45 @@ public final class SceneHitTester {
         List<SceneGeometryView.Entry> entries = geometry.ordered();
         for (int i = entries.size() - 1; i >= 0; i--) {
             SceneGeometryView.Entry entry = entries.get(i);
-            if (!runtime.interactive(entry.node) || !geometry.clipContains(entry.node, x, y)) continue;
+            if (entry.node.control() == null && entry.node.clickAction() == null) continue;
+            // 内部目标可伸出控件外盒，只以真实裁剪和交互资格过滤。
+            if (!geometry.clipContains(entry.node, x, y) || !runtime.interactive(entry.node)) continue;
             Object internal =
                     entry.node.control() == null
                             ? null
                             : entry.node.control().pointerTarget(entry.node, geometry.asControl(entry.node),
                                     (int) Math.round(geometry.mapX(entry.node, x, y)), (int) Math.round(geometry.mapY(entry.node, x, y)));
             if (internal != null) return new Target(entry.node, internal);
-            if (geometry.contains(entry.node, x, y) && entry.node.clickAction() != null)
+            if (entry.node.clickAction() != null && geometry.contains(entry.node, x, y))
                 return new Target(entry.node, entry.node);
         }
         return null;
     }
 
-    private SceneNode hit(
-            SceneRuntime runtime, SceneGeometryView geometry, int x, int y, boolean scroll) {
-        if (!scroll) {
-            Target target = target(runtime, geometry, x, y);
-            return target == null ? null : target.node;
-        }
+    public SceneNode hitScroll(SceneRuntime runtime, SceneGeometryView geometry, int x, int y) {
         List<SceneGeometryView.Entry> entries = geometry.ordered();
         for (int i = entries.size() - 1; i >= 0; i--) {
             SceneGeometryView.Entry entry = entries.get(i);
-            if (!geometry.contains(entry.node, x, y)) continue;
-            if (runtime.interactive(entry.node)
-                    && geometry.layerBoundary(entry.node) != null) {
-                SceneNode boundary = geometry.layerBoundary(entry.node);
+            SceneNode boundary = geometry.layerBoundary(entry.node);
+            // 普通滚轮候选原本就要求命中外盒；层内仍按精确形状向上找滚动宿主。
+            if (boundary == null && !entry.box.contains(x, y)) continue;
+            if (!geometry.contains(entry.node, x, y) || !runtime.interactive(entry.node)) continue;
+            if (boundary != null) {
                 for (SceneNode node = entry.node; node != null; node = node.parent()) {
-                    if (node.scrollable() || node.scrollAction() != null
-                            || node.control() != null && node.control().scrollableContent()) return node;
+                    if (scrollTarget(node)) return node;
                     if (node == boundary) break;
                 }
                 // 局部参与只让实际滚动目标形成边界；默认交互层保留整区隔离。
                 if (geometry.layerPolicy(boundary).participation == SceneLayer.Participation.INTERACTIVE) return null;
                 continue;
             }
-            if (entry.box.contains(x, y)
-                    && runtime.interactive(entry.node)
-                    && (scroll
-                            ? entry.node.scrollable()
-                                    || entry.node.scrollAction() != null
-                                    || entry.node.control() != null
-                                            && entry.node.control().scrollableContent()
-                            : entry.node.clickAction() != null)) return entry.node;
+            if (scrollTarget(entry.node)) return entry.node;
         }
         return null;
+    }
+
+    private static boolean scrollTarget(SceneNode node) {
+        return node.scrollable() || node.scrollAction() != null
+                || node.control() != null && node.control().scrollableContent();
     }
 }

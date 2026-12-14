@@ -22,7 +22,11 @@ final class ScenePresentationOrder {
     }
     static SceneGeometry publish(List<SceneNode> roots, List<SceneGeometryView.Entry> entries,
             LayoutBox viewport, Map<SceneNode, Boolean> sources) {
-        Map<SceneNode, SceneGeometryView.Entry> index = new IdentityHashMap<>();
+        if (roots.size() == 1 && roots.get(0).parent() == null && sources.isEmpty()
+                && !entries.isEmpty() && ordinary(entries)) {
+            return new SceneGeometry(roots.get(0), entries, viewport);
+        }
+        Map<SceneNode, SceneGeometryView.Entry> index = new IdentityHashMap<>(entries.size());
         for (SceneGeometryView.Entry entry : entries)
             if (index.put(entry.node, entry) != null) throw new IllegalArgumentException("同批排列重复: node=" + entry.node.id());
         // 选择与分组共用当批有效 modal；裸声明失活后仍按普通内容绘制。
@@ -48,6 +52,14 @@ final class ScenePresentationOrder {
                 part.root, part.layer, part.scope, part.policy, part.entries));
         return new SceneGeometry(groups, viewport, sources, modal, entries);
     }
+
+    private static boolean ordinary(List<SceneGeometryView.Entry> entries) {
+        for (SceneGeometryView.Entry entry : entries) {
+            if (entry.node.modal() || policy(entry.node) != null) return false;
+        }
+        return true;
+    }
+
     private static void collectModals(SceneNode node, Map<SceneNode, SceneGeometryView.Entry> index,
             boolean passive, List<SceneNode> modals) {
         if (!index.containsKey(node) || !node.visible() || !node.enabled() || node.destroyed()) return;

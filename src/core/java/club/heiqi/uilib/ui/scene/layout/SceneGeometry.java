@@ -31,8 +31,26 @@ public final class SceneGeometry implements SceneGeometryView {
     }
 
     public SceneGeometry(List<Entry> entries, LayoutBox viewport) {
-        this(Collections.singletonList(new Group(null, null, null, null, entries)), viewport,
-                Collections.emptyMap(), null, entries);
+        this(null, entries, viewport);
+    }
+
+    /** 单一普通分组的呈现序与来源序相同，也没有逐节点的层或模态归属。 */
+    SceneGeometry(SceneNode root, List<Entry> entries, LayoutBox viewport) {
+        Group group = new Group(root, null, null, null, entries);
+        this.viewport = viewport;
+        this.groups = Collections.singletonList(group);
+        this.entries = group.entries;
+        this.sourceEntries = group.entries;
+        this.modal = null;
+        this.sources = Collections.emptyMap();
+        this.presentation = Collections.emptyMap();
+        Map<SceneNode, Entry> map = new IdentityHashMap<>(entries.size());
+        for (Entry entry : group.entries) {
+            if (map.put(entry.node, entry) != null) {
+                throw new IllegalArgumentException("同批几何节点重复: node=" + entry.node.id());
+            }
+        }
+        index = Collections.unmodifiableMap(map);
     }
 
     SceneGeometry(List<Group> groups, LayoutBox viewport, Map<SceneNode, Boolean> sources, SceneNode modal,
@@ -41,9 +59,9 @@ public final class SceneGeometry implements SceneGeometryView {
         this.groups = Collections.unmodifiableList(new ArrayList<>(groups));
         this.sources = Collections.unmodifiableMap(new IdentityHashMap<>(sources));
         this.modal = modal;
-        List<Entry> ordered = new ArrayList<>();
-        Map<SceneNode, Entry> map = new IdentityHashMap<>();
-        Map<SceneNode, Group> relation = new IdentityHashMap<>();
+        List<Entry> ordered = new ArrayList<>(sourceOrdered.size());
+        Map<SceneNode, Entry> map = new IdentityHashMap<>(sourceOrdered.size());
+        Map<SceneNode, Group> relation = new IdentityHashMap<>(sourceOrdered.size());
         for (Group group : groups) for (Entry entry : group.entries) {
             if (map.put(entry.node, entry) != null)
                 throw new IllegalArgumentException("同批几何节点重复: node=" + entry.node.id());
@@ -52,7 +70,7 @@ public final class SceneGeometry implements SceneGeometryView {
         }
         this.entries = Collections.unmodifiableList(ordered);
         // 来源顺序仅引用本批已发布 Entry，捕获沿用相同的所属层过滤结果。
-        List<Entry> source = new ArrayList<>();
+        List<Entry> source = new ArrayList<>(ordered.size());
         for (Entry entry : sourceOrdered) if (map.get(entry.node) == entry) source.add(entry);
         this.sourceEntries = Collections.unmodifiableList(source);
         index = Collections.unmodifiableMap(map);
