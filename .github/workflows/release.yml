@@ -22,25 +22,25 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       commit: ${{ steps.version.outputs.commit }}
+      tag_object: ${{ steps.version.outputs.tag_object }}
+      artifact: ${{ steps.version.outputs.artifact }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: refs/tags/${{ inputs.tag }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: 校验发布确认与静态文案
+      - name: 校验发布确认
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
-          TAG="$INPUT_TAG"
-          if [[ "$INPUT_CONFIRM" != "PUBLISH $TAG" ]]; then
-            echo "确认短语不匹配：需要 PUBLISH $TAG" >&2
+          if [[ "$INPUT_CONFIRM" != "PUBLISH $INPUT_TAG" ]]; then
+            echo "确认短语不匹配：需要 PUBLISH <tag>" >&2
             exit 1
           fi
-          test -f ".changelogs/$TAG.md" || { echo "缺少静态发布说明" >&2; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -63,8 +63,12 @@ jobs:
           printf '%s\n' "$VERSION_OUTPUT"
           VERSION="$(printf '%s\n' "$VERSION_OUTPUT" | sed -n 's/^QZ_VERSION=//p' | tr -d '\r')"
           test -n "$VERSION"
+          COMMIT="$(git rev-parse --verify HEAD)"
+          TAG_OBJECT="$(git rev-parse --verify "refs/tags/$INPUT_TAG^{tag}")"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "tag_object=$TAG_OBJECT" >> "$GITHUB_OUTPUT"
+          echo "artifact=core-release-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: 从 tag 完整构建
         shell: bash
         env:
@@ -74,19 +78,24 @@ jobs:
           ./gradlew build releaseAssets --no-daemon --console=plain
           cp "build/libs/qz_uilib-$VERSION-core.jar" "build/release/qz-uilib-core-$VERSION.jar"
           cp "build/libs/qz_uilib-$VERSION-core-java8.jar" "build/release/qz-uilib-core-$VERSION-java8.jar"
+          cd build/release
+          sha256sum "qz-uilib-core-$VERSION-maven.zip" \
+            "qz-uilib-core-$VERSION.jar" \
+            "qz-uilib-core-$VERSION-java8.jar"
       - uses: actions/upload-artifact@v4
         with:
-          name: core-release
+          name: ${{ steps.version.outputs.artifact }}
           compression-level: 0
           path: |
-            build/release/qz-uilib-core-*-maven.zip
-            build/release/qz-uilib-core-*.jar
+            build/release/qz-uilib-core-${{ steps.version.outputs.version }}-maven.zip
+            build/release/qz-uilib-core-${{ steps.version.outputs.version }}.jar
+            build/release/qz-uilib-core-${{ steps.version.outputs.version }}-java8.jar
           if-no-files-found: error
       - name: 保留失败诊断
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: core-release-reports
+          name: core-release-reports-${{ github.run_attempt }}
           path: build/reports
           retention-days: 7
           if-no-files-found: ignore
@@ -97,36 +106,30 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.build.outputs.commit }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-release
-          path: release-assets
-      # 生产资产固定到 tag；发布工具和同版本静态文案使用本次工作流提交。
-      - name: 检出本次工作流的发布工具
+      - name: 检出工作流提交的发布工具与静态文案
         uses: actions/checkout@v4
         with:
           ref: ${{ github.workflow_sha }}
-          path: .release-tools
           sparse-checkout: |
-            tools/release.mjs
-            .changelogs
+            /tools/release.mjs
+            /.changelogs/
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      # 发布正文使用静态 changelog，按条目记录更新与升级说明；构建证据留在 Actions。
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: release-assets
       - name: 创建或更新同一 Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          TAG_OBJECT: ${{ needs.build.outputs.tag_object }}
         run: |
           set -euo pipefail
-          node .release-tools/tools/release.mjs \
+          node tools/release.mjs \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$TAG" \
             --version "$VERSION" \
@@ -134,4 +137,6 @@ jobs:
             --asset "release-assets/qz-uilib-core-$VERSION-maven.zip" \
             --asset "release-assets/qz-uilib-core-$VERSION.jar" \
             --asset "release-assets/qz-uilib-core-$VERSION-java8.jar" \
-            --changelog ".release-tools/.changelogs/$TAG.md"
+            --changelog ".changelogs/$TAG.md" \
+            --commit "$COMMIT" \
+            --tag-object "$TAG_OBJECT"

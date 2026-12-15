@@ -8,7 +8,7 @@
 
 ## 引入 Core
 
-下面的 Gradle Kotlin DSL 示例使用已发布的 `5.0.0-beta5`。默认制品用于 Java 21；Java 8 项目把坐标改为 `asia.quanhuzeyu.uilib:core:5.0.0-beta5:java8`。
+下面的 Gradle Kotlin DSL 示例使用已发布的 `5.0.0-beta6`。默认制品用于 Java 21；Java 8 项目把坐标改为 `asia.quanhuzeyu.uilib:core:5.0.0-beta6:java8`。
 
 ```kotlin
 repositories {
@@ -16,11 +16,11 @@ repositories {
 }
 
 dependencies {
-    implementation("asia.quanhuzeyu.uilib:core:5.0.0-beta5")
+    implementation("asia.quanhuzeyu.uilib:core:5.0.0-beta6")
 }
 ```
 
-离线接入可下载 [Core Maven ZIP](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases/download/5.0.0-beta5/qz-uilib-core-5.0.0-beta5-maven.zip)，解压后将其中的 Maven 目录加入项目仓库。
+离线接入可下载 [Core Maven ZIP](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases/download/5.0.0-beta6/qz-uilib-core-5.0.0-beta6-maven.zip)，解压后将其中的 Maven 目录加入项目仓库。
 
 ## 从示例入手
 
