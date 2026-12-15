@@ -1,27 +1,41 @@
 # Qz-UILib Core
 
-独立于 Minecraft 和图形平台的 UI 核心，提供场景、布局、控件、响应式状态与绘制命令。
+用 Java 声明页面、布局和交互，同一套界面可以交给桌面窗口或 Minecraft 绘制。Core 负责状态、排版、输入和绘制命令，不依赖游戏或图形后端。
 
-**安装游戏模组**请下载 [Minecraft 完整安装包](https://github.com/QuanhuZeYu/Qz-UILib#安装)，无需单独下载 Core。
+- **装游戏模组**：下载 [Minecraft 完整包](https://github.com/QuanhuZeYu/Qz-UILib#安装)。包里已配好 Core。
+- **做桌面应用**：从 [Platform 的桌面示例](https://github.com/QuanhuZeYu/Qz-UILib-Platform#运行桌面示例) 开始。
+- **写页面或自定义控件**：看下面的依赖和示例。
 
-## 开发接入
+## 引入 Core
+
+下面的 Gradle Kotlin DSL 示例使用已发布的 `5.0.0-beta5`。默认制品用于 Java 21；Java 8 项目把坐标改为 `asia.quanhuzeyu.uilib:core:5.0.0-beta5:java8`。
 
 ```kotlin
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+}
+
 dependencies {
     implementation("asia.quanhuzeyu.uilib:core:5.0.0-beta5")
 }
 ```
 
-默认产物需要 Java 21；Java 8 项目改用 `asia.quanhuzeyu.uilib:core:5.0.0-beta5:java8`。字体、GL、媒体与桌面实现见 [Platform](https://github.com/QuanhuZeYu/Qz-UILib-Platform)。
+离线接入可下载 [Core Maven ZIP](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases/download/5.0.0-beta5/qz-uilib-core-5.0.0-beta5-maven.zip)，解压后将其中的 Maven 目录加入项目仓库。
+
+## 从示例入手
+
+| 想做什么 | 从哪里看 |
+| --- | --- |
+| 声明一个页面 | [ScenePage](src/core/java/club/heiqi/uilib/ui/scene/host/ScenePage.java) 和 [示例目录](src/gallery/java/club/heiqi/uilib/testing/gallery/TestGallery.java) |
+| 组合布局、面板与按钮 | [SceneLayouts](src/core/java/club/heiqi/uilib/ui/scene/layout/SceneLayouts.java) 和 [SceneAppearance](src/core/java/club/heiqi/uilib/ui/scene/control/SceneAppearance.java) |
+| 做可翻页的列表或卡片网格 | [集合与主从示例](src/gallery/java/club/heiqi/uilib/testing/gallery/CollectionComponentsPage.java) 和 [SceneVirtualList](src/core/java/club/heiqi/uilib/ui/scene/control/SceneVirtualList.java) |
+
+示例对应当前分支。自动分列、等比容器和只读进度条属于 [5.0.0-beta6 的变化](.changelogs/5.0.0-beta6.md)，使用这些接口时需配套升级宿主。
 
 ## 从源码构建
 
-`./gradlew build` 编译同一份 [核心源码](src/core)，分别用 Java 8 和 Java 21 运行广场检查。`./gradlew versionInfo` 显示本仓 Git 版本；`./gradlew publishWorkspace -PuilibRepository=<本地 Maven URI>` 供下游联调。正式发布前用 `verifyReleaseVersion` 核对工作区和精确的数字 annotated 标签。
+在仓库根目录运行 `./gradlew build`，同一份 [核心源码](src/core) 分别面向 Java 8 和 Java 21 构建。`./gradlew versionInfo` 显示实际版本；需要供其他工程使用时，运行 `./gradlew publishWorkspace -PuilibRepository=<本地 Maven URI>`。
 
-只复查字体和内容资源时，运行 `./gradlew galleryVerify galleryVerifyJava21 -PgalleryChecks=content`。两种运行时都验证资源读取、布局选字和重载后的代际隔离。
-
-- [规格目录](specs/README.md) · [场景与交互](src/core/java/club/heiqi/uilib/ui/scene) · [广场示例](src/gallery)
-- [生产构建](build.gradle) · [验证应用](gradle/verification.gradle) · [Maven 与发布资产](gradle/publishing.gradle)
+[规格目录](specs/README.md) · [构建](build.gradle) · [示例验证](gradle/verification.gradle) · [Maven 装配](gradle/publishing.gradle)
 
 [发行记录](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases) · [MIT](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.md)
