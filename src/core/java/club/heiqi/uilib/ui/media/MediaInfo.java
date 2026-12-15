@@ -7,8 +7,16 @@ public final class MediaInfo {
     public final long durationNanos;
     public final MediaRange seekable, buffered;
     public final int width, height;
+    public final MediaAudioInfo audioInfo;
+
     public MediaInfo(boolean ready, boolean hasVideo, boolean hasAudio, long durationNanos,
             MediaRange seekable, MediaRange buffered, int width, int height) {
+        this(ready, hasVideo, hasAudio, durationNanos, seekable, buffered, width, height, MediaAudioInfo.UNKNOWN);
+    }
+
+    public MediaInfo(boolean ready, boolean hasVideo, boolean hasAudio, long durationNanos,
+            MediaRange seekable, MediaRange buffered, int width, int height, MediaAudioInfo audioInfo) {
+        this.audioInfo = hasAudio ? java.util.Objects.requireNonNull(audioInfo, "audioInfo") : MediaAudioInfo.UNKNOWN;
         if (durationNanos < -1 || width < 0 || height < 0) throw new IllegalArgumentException("无效媒体事实");
         this.ready=ready; this.hasVideo=hasVideo; this.hasAudio=hasAudio;
         this.durationNanos=durationNanos; this.seekable=seekable; this.buffered=buffered;

@@ -53,6 +53,7 @@ public final class MediaSession implements AutoCloseable {
     private boolean audioInputEnded;
     private int leases;
     private MediaAudioPosition audioPosition;
+    private MediaAudioOutput audioOutput = MediaAudioOutput.UNKNOWN;
 
     MediaSession(MediaService service,long id,MediaSource source,boolean autoplay,
             MediaDecoderFactory decoders,MediaAudioSinkFactory audio,MediaBudget budget) {
@@ -66,9 +67,10 @@ public final class MediaSession implements AutoCloseable {
     public MediaSnapshot snapshot() {
         synchronized(lock) {
             stats[21]=0; for(PresentationRecord r:records.values()) if(!r.presented) stats[21]++;
-            MediaInfo facts=new MediaInfo(info.ready,info.hasVideo,info.hasAudio,info.durationNanos,info.seekable,buffered(),info.width,info.height);
+            MediaInfo facts = new MediaInfo(info.ready, info.hasVideo, info.hasAudio, info.durationNanos,
+                    info.seekable, buffered(), info.width, info.height, info.audioInfo);
             return new MediaSnapshot(state,source,facts,position,generation,sampled,playIntent,muted,outputReady,
-                    volume,current,failure,new MediaStatistics(stats));
+                    volume, current, failure, new MediaStatistics(stats), audioOutput);
         }
     }
     private MediaRange buffered(){
@@ -120,6 +122,7 @@ public final class MediaSession implements AutoCloseable {
         token.cancelled=true;token=new Token();generation++;clearFrames();
         this.source=source;this.target=target;position=target;resumePositionNanos=-1;sampled=System.nanoTime();
         eof=outputReady=seekPresented=audioInputEnded=false;audioPosition=null;failure=null;seeking=seek;
+        audioOutput = MediaAudioOutput.UNKNOWN;
         decodedVideoEnd=decodedAudioEnd=target;audioInputEnd=-1;lastVideoDuration=lastAudioDuration=lastAudioBytes=0;
         if(!seek){sourceToken.cancelled=true;sourceToken=new Token();sourceVersion++;info=MediaInfo.UNKNOWN;}
         state=seek?MediaState.SEEKING:MediaState.LOADING;lock.notifyAll();
@@ -238,15 +241,54 @@ public final class MediaSession implements AutoCloseable {
             }
         }
     }
-    private void acceptDecoded(MediaDecoded item,long gen,long seekTarget,Token operation){
-        if(item.video&&(item.data.remaining()>budget.videoBytes||item.durationNanos>budget.videoNanos)
-                ||!item.video&&(item.data.remaining()>budget.audioBytes||item.durationNanos>budget.audioNanos
-                ||item.data.remaining()>budget.deviceBytes||item.durationNanos>budget.deviceNanos))
-            throw new IllegalStateException("单个解码项超过输出预算");
-        if(!item.video){decodedAudioEnd=Math.max(decodedAudioEnd,item.presentationNanos+item.durationNanos);
-            lastAudioBytes=item.data.remaining();lastAudioDuration=item.durationNanos;}
-        if(canQueueDecoded(item,seekTarget))enqueueDecoded(item,gen,seekTarget,operation);
-        else deferDecoded(item);
+    private void acceptDecoded(MediaDecoded item, long gen, long seekTarget, Token operation) {
+        if (item.video) {
+            if (item.data.remaining() > budget.videoBytes || item.durationNanos > budget.videoNanos) {
+                throw new IllegalStateException("单个解码项超过输出预算");
+            }
+            queueOrDefer(item, gen, seekTarget, operation);
+            return;
+        }
+        decodedAudioEnd = Math.max(decodedAudioEnd, item.presentationNanos + item.durationNanos);
+        if (item.presentationNanos + item.durationNanos <= seekTarget) {
+            return;
+        }
+        // 无损编码的单个解码帧可能超过设备容量，分段仍受预读预算约束。
+        int stride = item.channels * item.format.bytes;
+        long bytes = Math.min(budget.deviceBytes, budget.audioBytes);
+        long nanos = Math.min(budget.deviceNanos, budget.audioNanos);
+        long capacity = Math.min(bytes / stride, Math.min(nanos, 1_000_000_000L) * item.sampleRate / 1_000_000_000L);
+        if (capacity == 0) {
+            throw new IllegalStateException("设备预算不足一个音频采样帧");
+        }
+        int frames = item.data.remaining() / stride;
+        int chunk = (int) Math.max(1, capacity / 2);
+        if (frames <= chunk) {
+            queueOrDefer(item, gen, seekTarget, operation);
+            return;
+        }
+        ByteBuffer part = item.data.duplicate();
+        for (int first = 0; first < frames;) {
+            long pts = item.presentationNanos + first * 1_000_000_000L / item.sampleRate;
+            int count = Math.min(chunk, frames - first);
+            part.limit(part.position() + count * stride);
+            queueOrDefer(MediaDecoded.audio(pts, item.sampleRate, item.channels, item.format, part),
+                    gen, seekTarget, operation);
+            part.position(part.limit());
+            first += count;
+        }
+    }
+
+    private void queueOrDefer(MediaDecoded item, long gen, long seekTarget, Token operation) {
+        if (!item.video) {
+            lastAudioBytes = item.data.remaining();
+            lastAudioDuration = item.durationNanos;
+        }
+        if (!hasDeferredTrack(item.video) && canQueueDecoded(item, seekTarget)) {
+            enqueueDecoded(item, gen, seekTarget, operation);
+        } else {
+            deferDecoded(item);
+        }
     }
     private void enqueueDecoded(MediaDecoded item,long gen,long seekTarget,Token operation){
         if(item.video)enqueueVideo(item,gen,seekTarget,operation);else enqueueAudio(item,gen,seekTarget,operation);
@@ -323,7 +365,7 @@ public final class MediaSession implements AutoCloseable {
         // 顺序 SPI 可复用借用数组，在下一次 read 前复制为 core 自有不可变数据。
         byte[] copy=new byte[item.data.remaining()];item.data.duplicate().get(copy);
         MediaDecoded frozen=item.video?MediaDecoded.video(item.presentationNanos,item.durationNanos,item.width,item.height,ByteBuffer.wrap(copy))
-                :MediaDecoded.audio(item.presentationNanos,item.sampleRate,item.channels,ByteBuffer.wrap(copy));
+                : MediaDecoded.audio(item.presentationNanos, item.sampleRate, item.channels, item.format, ByteBuffer.wrap(copy));
         decodedAhead.add(frozen);aheadBytes+=copy.length;aheadNanos+=frozen.durationNanos;
         stats[22]=Math.max(stats[22],aheadBytes);stats[23]=Math.max(stats[23],decodedAhead.size());stats[24]=Math.max(stats[24],aheadNanos);
     }
@@ -364,19 +406,30 @@ public final class MediaSession implements AutoCloseable {
         stats[0]++;if(stats[14]==0)stats[14]=System.nanoTime();decodedVideoEnd=Math.max(decodedVideoEnd,frame.presentationNanos+frame.durationNanos);
         stats[5]=Math.max(stats[5],videoBytes);stats[6]=Math.max(stats[6],videos.size()+(current==null?0:1));stats[7]=Math.max(stats[7],remainingVideoNanos());videoTimeBlocked=false;lock.notifyAll();
     }
-    private void enqueueAudio(MediaDecoded item,long gen,long seekTarget,Token operation){
-        ByteBuffer data=item.data.duplicate();long pts=item.presentationNanos;
-        if(pts<seekTarget){
-            long frames=((seekTarget-pts)*item.sampleRate+999_999_999L)/1_000_000_000L,bytes=frames*item.channels*2;
-            if(bytes>=data.remaining())return;data.position(data.position()+(int)bytes);pts+=frames*1_000_000_000L/item.sampleRate;
+    private void enqueueAudio(MediaDecoded item, long gen, long seekTarget, Token operation) {
+        if (!valid(gen, operation) || item.presentationNanos + item.durationNanos <= seekTarget) {
+            return;
         }
-        long duration=(long)(data.remaining()/(item.channels*2))*1_000_000_000L/item.sampleRate;
-        if(data.remaining()>budget.audioBytes||duration>budget.audioNanos||data.remaining()>budget.deviceBytes||duration>budget.deviceNanos)
-            throw new IllegalStateException("单个PCM块超过预算");
-        while(valid(gen,operation)&&!audioFits(data.remaining(),duration))waitForChange(0);
-        if(!valid(gen,operation))return;
-        MediaPcm block=new MediaPcm(gen,pts,item.sampleRate,item.channels,data);pcm.add(block);audioBytes+=block.bytes();audioNanos+=block.durationNanos;stats[1]++;
-        stats[8]=Math.max(stats[8],audioBytes);stats[9]=Math.max(stats[9],pcm.size());stats[10]=Math.max(stats[10],audioNanos);lock.notifyAll();
+        ByteBuffer data = item.data.duplicate();
+        long pts = item.presentationNanos;
+        if (pts < seekTarget) {
+            long frames = ((seekTarget - pts) * item.sampleRate + 999_999_999L) / 1_000_000_000L;
+            int skip = Math.toIntExact(frames * item.channels * item.format.bytes);
+            if (skip >= data.remaining()) {
+                return;
+            }
+            data.position(data.position() + skip);
+            pts += frames * 1_000_000_000L / item.sampleRate;
+        }
+        MediaPcm block = new MediaPcm(gen, pts, item.sampleRate, item.channels, item.format, data);
+        pcm.add(block);
+        audioBytes += block.bytes();
+        audioNanos += block.durationNanos;
+        stats[1]++;
+        stats[8] = Math.max(stats[8], audioBytes);
+        stats[9] = Math.max(stats[9], pcm.size());
+        stats[10] = Math.max(stats[10], audioNanos);
+        lock.notifyAll();
     }
     private boolean queueMayFit(MediaAudioPosition measured){
         MediaPcm next=pcm.peek();
@@ -401,6 +454,7 @@ public final class MediaSession implements AutoCloseable {
         private MediaAudioPosition measured;
         private long seen,anchor,base;
         private boolean clockRunning,appliedPlay;
+        private boolean finishing, finished;
         private double appliedGain=Double.NaN;
 
         void run(){
@@ -434,6 +488,8 @@ public final class MediaSession implements AutoCloseable {
             if(seen==gen)return;
             closeSink();
             measured=null;appliedGain=Double.NaN;appliedPlay=false;
+            finishing = false;
+            finished = false;
             seen=gen;clockRunning=false;base=seekTarget;anchor=System.nanoTime();
         }
         private void closeSink()throws Exception{
@@ -448,18 +504,42 @@ public final class MediaSession implements AutoCloseable {
                 if(closed||generation!=gen)return false;
                 desired=outputPlay();gain=muted?0:volume;
                 refresh=measured==null||desired!=appliedPlay||gain!=appliedGain||measured.playing
-                        ||desired&&measured.queuedBuffers>0||queueMayFit(measured);
+                        || desired && measured.queuedBuffers > 0 || queueMayFit(measured) || finishDue();
             }
             if(!refresh)return true;
             measured=sink.position();
             boolean queued=queueAudio(gen);
+            synchronized (lock) {
+                if (closed || generation != gen) {
+                    return false;
+                }
+                finishing = finishing || finishDue();
+            }
+            if (finishing && !finished) {
+                finished = sink.finish();
+                queued = true;
+            }
             // 设备 open/queue 返回后，播放前成对重读当前意图与增益。
             synchronized(lock){if(closed||generation!=gen)return false;desired=outputPlay();gain=muted?0:volume;}
             if(gain!=appliedGain){sink.gain(gain);appliedGain=gain;}
             if(desired!=appliedPlay||desired&&(queued||!measured.playing&&measured.queuedBuffers>0))sink.playing(desired);
-            appliedPlay=desired;measured=sink.position();
+            appliedPlay = desired;
+            measured = sink.position();
+            MediaAudioOutput output = sink.output();
+            synchronized (lock) {
+                if (closed || generation != gen) {
+                    return false;
+                }
+                audioOutput = output;
+            }
             return true;
         }
+
+        private boolean finishDue() {
+            return !finishing && (eof || audioInputEnded && audioInputEnd >= 0 && decodedAudioEnd >= audioInputEnd)
+                    && pcm.isEmpty() && !hasDeferredAudio();
+        }
+
         private boolean queueAudio(long gen)throws Exception{
             boolean queued=false;
             for(int i=0;i<budget.deviceBuffers;i++){
@@ -491,7 +571,7 @@ public final class MediaSession implements AutoCloseable {
         }
         /** 音轨输入终结且PCM已覆盖端点并实际耗尽，才独立推进视频尾部。 */
         private boolean audioTail(){
-            return audioInputEnded&&audioInputEnd>=0&&decodedAudioEnd>=audioInputEnd&&!hasDeferredAudio()&&pcm.isEmpty()
+            return finished && audioInputEnded && audioInputEnd >= 0 && decodedAudioEnd >= audioInputEnd
                     &&measured.queuedBuffers==0&&measured.positionNanos>=measured.queuedEndNanos
                     &&info.hasVideo&&decodedVideoEnd>measured.queuedEndNanos;
         }
@@ -502,7 +582,8 @@ public final class MediaSession implements AutoCloseable {
         private void pauseClock(long now){clockRunning=false;base=position;anchor=now;}
         private void settlePlayback(boolean tail,long now){
             boolean audioActive=!info.hasAudio||audioPosition!=null&&audioPosition.playing||tail;
-            boolean drainedAudio=!info.hasAudio||audioPosition!=null&&audioPosition.queuedBuffers==0&&audioPosition.positionNanos>=audioPosition.queuedEndNanos;
+            boolean drainedAudio = !info.hasAudio || finished && audioPosition != null
+                    && audioPosition.queuedBuffers == 0 && audioPosition.positionNanos >= audioPosition.queuedEndNanos;
             // 闭区间末端的定位允许直接到 EOF，提交与恢复仍以真实输出为准。
             boolean endpoint=eof&&seeking&&videos.isEmpty()&&current==null&&info.seekable!=null&&target==info.seekable.endNanos;
             boolean drainedVideo=!info.hasVideo||endpoint||videos.isEmpty()&&current!=null&&position>=current.presentationNanos+current.durationNanos;
@@ -520,7 +601,8 @@ public final class MediaSession implements AutoCloseable {
             else state=MediaState.BUFFERING;
         }
         private long nextWait(long now){
-            boolean commandDue=info.hasAudio&&(sink==null||appliedPlay!=outputPlay()||appliedGain!=(muted?0:volume)||queueMayFit(measured));
+            boolean commandDue = info.hasAudio && (sink == null || appliedPlay != outputPlay()
+                    || appliedGain != (muted ? 0 : volume) || queueMayFit(measured) || finishDue());
             boolean advancing=outputPlay()&&state!=MediaState.ENDED&&(state!=MediaState.BUFFERING||audioPosition!=null&&audioPosition.playing);
             // 无输出推进时只等待命令/数据通知或确切的呈现元数据退休期限。
             return commandDue||advancing?2:presentationWait(now);
