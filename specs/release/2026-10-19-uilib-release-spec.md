@@ -1,12 +1,12 @@
 # UILib 独立仓发布规格
 
-状态：5.0.0-beta5 发布准备；自有代码采用 MIT，随附第三方适用各自许可。
+自有代码采用 MIT，随附第三方适用各自许可。
 
 ## 仓库与产物
 
 Core、Platform 与 Minecraft 保持独立 Git、构建与发布生命周期。工作站只负责编排，不是公开构建的前提。旧公开仓 QuanhuZeYu/Qz-UILib 继续维护 Minecraft Mod 与旧 Release；Core 与 Platform 分别使用 QuanhuZeYu/Qz-UILib-Core、QuanhuZeYu/Qz-UILib-Platform。仓库创建、公开与默认分支切换由用户在发布准备就绪后决定。
 
-Core 交付 Java21、Java8 正式 Jar、开发与源码产物；gallery 和 core-verification 是明确独立的测试消费者。Platform 交付现有双 Java 目标适配、desktop 发行与独立验证消费者。Minecraft 覆盖现有四个宿主，正式 Mod 不携带 gallery/manual 测试代码，媒体可选包和人工测试附加包保持独立。正式 Jar 的许可证归属和版本元数据必须与发布版本一致。
+Core 交付 Java21、Java8 正式 Jar、开发与源码产物；gallery 和 core-verification 是明确独立的测试消费者。Platform 交付现有双 Java 目标适配、desktop 发行与独立验证消费者。Minecraft 覆盖现有四个宿主，正式 Mod 不携带 gallery/manual 测试代码，媒体可选包和人工测试附加包保持独立。Minecraft 按宿主公开完整安装 ZIP、可选媒体包、源码包和开发接口 Maven ZIP。安装清单随包，单独的宿主 Jar 和人工测试包留在 Actions。正式 Jar 的许可证归属和版本元数据必须与发布版本一致。
 
 ## 版本与发布操作
 
@@ -18,15 +18,15 @@ Core 交付 Java21、Java8 正式 Jar、开发与源码产物；gallery 和 core
 
 GitHub Release assets 提供下载及离线产物；用户已授权接通 Maven Central，由工作站 agent 管理命名空间、构建配置与发布状态。Central 的账号、域名验证及签名准备就绪后作为公开 Maven 渠道，尚未实际发布的坐标不得宣称可解析。Core 与 Platform 使用已有 publishWorkspace 生成标准 Maven 布局的版本 ZIP，固定资产名分别为 qz-uilib-core-<version>-maven.zip、qz-uilib-platform-<version>-maven.zip；ZIP 根目录直接是 Maven group 路径，不额外嵌套仓名。Core 普通 CI 另提供 core-jars artifact，包含 qz-uilib-core-<version>.jar（Java21）与 qz-uilib-core-<version>-java8.jar；Release 也将这两个正式 Jar 作为独立附件提供，原 core-maven-zip artifact 与 Maven ZIP 保留。-PuilibRepository 继续指定 Maven 来源或本地发布目录；publishWorkspace 仍只写本地目录。
 
-各下游独立声明上游 Maven 依赖，版本可与自身 Git 版本不同。Platform 的 Core 版本依次采用 uilibCoreVersion、uilibDependencyVersion、兼容别名 uilibVersion，默认 5.0.0-beta5；Core group 独立按该依赖版本推导，显式 uilibCoreGroup 或 uilibGroup 优先。CI 使用独立的 uilibCoreTag 与 Core 依赖版本下载 Maven ZIP，Minecraft 同样按所属依赖声明装配 Core 与 Platform。下载使用明确仓名、tag 和唯一资产名，并解到忽略的构建目录；上游缺失即报告所需发布顺序。依赖只经 Maven 消费，发布顺序为 Core → Platform → Minecraft。构建产物选取来自明确任务输出。
+各下游独立声明上游 Maven 依赖，版本可与自身 Git 版本不同。Platform 的 Core 版本依次采用 uilibCoreVersion、uilibDependencyVersion、兼容别名 uilibVersion，默认值见 Platform 的 gradle.properties；Core group 独立按该依赖版本推导，显式 uilibCoreGroup 或 uilibGroup 优先。CI 使用独立的 uilibCoreTag 与 Core 依赖版本下载 Maven ZIP，Minecraft 同样按所属依赖声明装配 Core 与 Platform。下载使用明确仓名、tag 和唯一资产名，并解到忽略的构建目录；上游缺失即报告所需发布顺序。依赖只经 Maven 消费，发布顺序为 Core → Platform → Minecraft。构建产物选取来自明确任务输出。
 
 Central 凭据与签名密钥通过受支持的安全存储和发布 job 使用，不进入公开仓或日志。独立测试消费者可继续由 Maven ZIP 供 CI 使用；Central 中的生产 publication 须具备真实 sources/javadoc、完整 POM、签名及有效依赖。发布为不可变版本，先验证部署再由明确发行操作公开。
 
 ## Release 正文与重复运行
 
-静态正文沿用各仓 .changelogs/<tag>.md，使用本次工作流提交中已审查的同名版本文稿，说明交付变化、升级安装动作及必要兼容提示；不附验证过程或范围章节，生产资产仍从发布 tag 完整构建。Gemini4 可以作为正文作者；流水线消费已审查的文本，不依赖 LLM 密钥或运行时生成文案。正文保持简洁，不能加入内部阶段、机器路径、协作过程或无依据的兼容承诺。
+静态正文沿用各仓 .changelogs/<tag>.md，使用本次工作流提交中已审查的同名版本文稿，说明交付变化、升级安装动作及必要兼容提示；不附验证过程或范围章节，生产资产仍从发布 tag 完整构建。流水线消费已审查的文本，不依赖 LLM 密钥或运行时生成文案。正文保持简洁，不能加入内部阶段、机器路径、协作过程或无依据的兼容承诺。
 
-Release 正文只使用静态更新说明，不注入构建证据、发布证据、提交或 Actions 运行信息。构建与发布记录保留在 Actions 日志和报告中。重跑时更新同一 Release、替换同名本次资产并保留其他资产，正文始终按静态文稿重建。不能先宣布成功再上传资产；最终成功状态只能在构建、上传和 Release 属性更新完成后产生。权限默认 contents:read，仅发布 job 使用 contents:write；不向日志输出凭据。
+Release 正文只使用静态更新说明，不注入构建证据、发布证据、提交或 Actions 运行信息。构建与发布记录保留在 Actions 日志和报告中。重跑时更新同一 Release，复用同名同摘要资产，遇到同名冲突时停止并保留已有附件，正文始终按静态文稿重建。不能先宣布成功再上传资产；最终成功状态只能在构建、上传和 Release 属性更新完成后产生。权限默认 contents:read，仅发布 job 使用 contents:write；不向日志输出凭据。
 
 ## 验收
 
