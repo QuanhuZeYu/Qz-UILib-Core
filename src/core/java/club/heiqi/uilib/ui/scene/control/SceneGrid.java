@@ -31,6 +31,64 @@ public final class SceneGrid {
             this.columnGap = columnGap;
             this.rowGap = rowGap;
         }
+
+        int capacity(int available) {
+            return Math.max(1, (int) (((long) available + columnGap) / ((long) minimumColumnWidth + columnGap)));
+        }
+    }
+
+    /** 普通网格与虚拟集合共用列槽，余下的像素从首列依序分配。 */
+    static final class Tracks {
+        private final int base, remainder, gap;
+        private int[] widths, heights;
+
+        Tracks(int width, int columns, int gap) {
+            int content = width - (columns - 1) * gap;
+            this.gap = gap;
+            base = content / columns;
+            remainder = content % columns;
+        }
+
+        int width(int column) {
+            return base + (column < remainder ? 1 : 0);
+        }
+
+        int x(int column) {
+            return column * (base + gap) + Math.min(column, remainder);
+        }
+
+        /** 空槽只用于未参与布局的虚拟项；不创建占位节点。整行空缺时不贡献间距。 */
+        int layoutRow(List<SceneNode> items, int start, int count, SceneChildMeasurer children,
+                List<ChildPlacements.Entry> placed, int padding, int y) {
+            int rowHeight = -1;
+            if (widths == null || widths.length < count) {
+                widths = new int[count];
+                heights = new int[count];
+            }
+            for (int column = 0; column < count; column++) {
+                SceneNode child = items.get(start + column);
+                if (child == null) continue;
+                int slot = width(column);
+                MeasuredSize intrinsic = children.measureChild(child,
+                        new Constraints(slot, Integer.MAX_VALUE));
+                widths[column] = children.sizeIntent(child, SceneNode.Axis.ROW).mode == Size.Mode.FILL
+                        ? children.sizeIntent(child, SceneNode.Axis.ROW).constrain(slot) : intrinsic.width;
+                // 行高未确定时使用无界高度，按最终合法宽度求正文高度。
+                MeasuredSize actual = widths[column] == slot ? intrinsic : children.measureChild(child,
+                        new Constraints(widths[column], Integer.MAX_VALUE));
+                heights[column] = actual.height;
+                rowHeight = Math.max(rowHeight, actual.height);
+            }
+            for (int column = 0; column < count; column++) {
+                SceneNode child = items.get(start + column);
+                if (child == null) continue;
+                int height = children.sizeIntent(child, SceneNode.Axis.COLUMN).mode == Size.Mode.FILL
+                        ? children.sizeIntent(child, SceneNode.Axis.COLUMN).constrain(rowHeight) : heights[column];
+                if (placed != null) placed.add(new ChildPlacements.Entry(child,
+                        new LayoutBox(padding + x(column), y, widths[column], height)));
+            }
+            return rowHeight;
+        }
     }
 
     private SceneGrid() {}
@@ -77,43 +135,17 @@ public final class SceneGrid {
             for (SceneNode child : children.flowChildren()) if (child.visible()) visible.add(child);
             if (visible.isEmpty()) return new MeasuredSize(0, 0);
             Policy current = Objects.requireNonNull(policy.get(), "policy value");
-            int columns = Math.min(visible.size(), Math.max(1,
-                    (int) (((long) availableWidth + current.columnGap)
-                            / ((long) current.minimumColumnWidth + current.columnGap))));
+            int columns = Math.min(visible.size(), current.capacity(availableWidth));
             int gaps = (columns - 1) * current.columnGap;
             int naturalWidth = columns * current.minimumColumnWidth + gaps;
             // NATURAL 测量与排列统一使用最小列槽，保持折行高度一致。
             int width = node.width().mode == Size.Mode.NATURAL
                     ? naturalWidth : Math.max(availableWidth, naturalWidth);
-            int baseWidth = (width - gaps) / columns, remainder = (width - gaps) % columns;
+            Tracks tracks = new Tracks(width, columns, current.columnGap);
             int y = 0;
             for (int start = 0; start < visible.size(); start += columns) {
-                int count = Math.min(columns, visible.size() - start), rowHeight = 0;
-                int[] widths = new int[count], heights = new int[count];
-                for (int column = 0; column < count; column++) {
-                    SceneNode child = visible.get(start + column);
-                    int slot = baseWidth + (column < remainder ? 1 : 0);
-                    MeasuredSize intrinsic = children.measureChild(child,
-                            new Constraints(slot, Integer.MAX_VALUE));
-                    widths[column] = children.sizeIntent(child, SceneNode.Axis.ROW).mode == Size.Mode.FILL
-                            ? children.sizeIntent(child, SceneNode.Axis.ROW).constrain(slot) : intrinsic.width;
-                    // 行高未确定时使用无界高度，按最终合法宽度求正文高度。
-                    MeasuredSize actual = children.measureChild(child,
-                            new Constraints(widths[column], Integer.MAX_VALUE));
-                    heights[column] = actual.height;
-                    rowHeight = Math.max(rowHeight, actual.height);
-                }
-                int x = 0;
-                for (int column = 0; column < count; column++) {
-                    SceneNode child = visible.get(start + column);
-                    int height = children.sizeIntent(child, SceneNode.Axis.COLUMN).mode == Size.Mode.FILL
-                            ? children.sizeIntent(child, SceneNode.Axis.COLUMN).constrain(rowHeight) : heights[column];
-                    if (placed != null) placed.add(new ChildPlacements.Entry(child,
-                            new LayoutBox(padding + x, padding + y, widths[column], height)));
-                    // 最后一行沿完整网格的槽宽，硬子项溢出不改变下一列位置。
-                    x += baseWidth + (column < remainder ? 1 : 0) + current.columnGap;
-                }
-                y += rowHeight;
+                int count = Math.min(columns, visible.size() - start);
+                y += tracks.layoutRow(visible, start, count, children, placed, padding, padding + y);
                 if (start + count < visible.size()) y += current.rowGap;
             }
             return new MeasuredSize(width, y);

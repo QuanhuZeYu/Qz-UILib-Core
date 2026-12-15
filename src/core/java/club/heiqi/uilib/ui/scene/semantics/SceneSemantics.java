@@ -13,7 +13,7 @@ import java.util.Set;
 public final class SceneSemantics {
     public enum Role { GROUP, LABEL, BUTTON, IMAGE, CHECKBOX, SWITCH, RADIO_GROUP, RADIO, TEXT_FIELD, TEXT_AREA,
         SLIDER, SCROLLBAR, LIST, LIST_ITEM, TABLE, ROW, COLUMN_HEADER, CELL, TREE, TREE_ITEM, TAB_LIST, TAB, TAB_PANEL,
-        SELECT, LISTBOX, OPTION, MENU, MENU_ITEM }
+        SELECT, LISTBOX, OPTION, MENU, MENU_ITEM, PROGRESS_BAR }
     public enum Action { FOCUS, ACTIVATE, SET_TEXT, SUBMIT, INCREMENT, DECREMENT, SET_VALUE, EXPAND, COLLAPSE, SELECT }
     /** 快照可保留的名称与状态纯值，null 表示该项未声明；动作交给请求入口执行。 */
     public static final class Values {

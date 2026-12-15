@@ -52,6 +52,7 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     private final VirtualHeightIndex<K> heights = new VirtualHeightIndex<>();
     private final Map<K, T> values = new HashMap<>();
     private final Map<K, Row<T, K>> rows = new LinkedHashMap<>();
+    private final Set<K> reflow = new LinkedHashSet<>();
     private final Signal<Long> viewRevision, logicalRevision;
     private long logicalClock;
     private SceneSemantics.Role semanticRole = SceneSemantics.Role.LIST, itemSemanticRole = SceneSemantics.Role.LIST_ITEM;
@@ -61,6 +62,8 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     @Override public int inspectionInstantiatedItemCount(SceneNode node) { return rows.size(); }
     private SceneNode root;
     private int width, height, offset, estimate, gap;
+    private int columns = 1, columnGap;
+    private boolean grid;
     private long metrics = Long.MIN_VALUE, revision;
     private K navigationKey;
     private Set<K> directionalEntryKeys = Collections.emptySet();
@@ -86,7 +89,10 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     int logicalCount() { logicalRevision.get(); return order.size(); }
     @Override public SceneSemantics semantics(SceneNode node) {
         logicalRevision.get();
-        return semanticRole == null ? null : SceneSemantics.builder(semanticRole).count(order.size()).build();
+        if (semanticRole == null) return null;
+        SceneSemantics.Builder result = SceneSemantics.builder(semanticRole).count(order.size());
+        if (grid) result.tableSize(heights.rowCount(), Math.min(columns, order.size()));
+        return result.build();
     }
     private SceneSemantics itemSemantics(K identity, SceneNode node) {
         int position = logicalPosition(identity);
@@ -94,8 +100,13 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         // 集合只补普通内容的条目角色；正式控件的角色、状态和动作仍由其真实描述决定。
         SceneSemantics content = node.control() == null ? null : node.control().semantics(node);
         SceneSemantics.Role role = content == null ? null : content.values.role;
-        return SceneSemantics.builder(role == null || role == SceneSemantics.Role.LABEL ? itemSemanticRole : null)
-                .position(position, order.size()).build();
+        SceneSemantics.Builder result = SceneSemantics.builder(
+                role == null || role == SceneSemantics.Role.LABEL ? itemSemanticRole : null);
+        if (grid) {
+            result.cell((position - 1) / columns + 1, (position - 1) % columns + 1,
+                    heights.rowCount(), Math.min(columns, order.size()));
+        }
+        return result.position(position, order.size()).build();
     }
 
     void attach(SceneNode node) {
@@ -115,6 +126,7 @@ final class VirtualCollectionController<T, K> implements SceneControl {
                 public void close() {
                     active = false; navigationKey = null; directionalEntryKeys = Collections.emptySet(); positioning.reset();
                     observation.close();
+                    reflow.clear();
                     width = height = offset = 0; measured.clear(); measuredWidth = -1; stableGeometry = null;
                 }
             };
@@ -134,8 +146,14 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         // 高度条件包含当前角色度量，密度变化后沿原锚点重新准备实际行高。
         Object nextCondition = Arrays.asList(measurementCondition.get(), currentMetrics.layoutKey());
         boolean conditionChanged = !Objects.equals(measuredCondition, nextCondition);
-        boolean reset = nextMetrics != metrics || estimate != nextEstimate || measuredWidth != width || conditionChanged;
-        boolean spacingChanged = gap != root.gap(), contentChanged = false, orderChanged = false;
+        SceneGrid.Policy layout = policy.grid;
+        int nextColumns = layout == null ? 1 : layout.capacity(width);
+        int nextColumnGap = layout == null ? 0 : layout.columnGap;
+        int nextGap = layout == null ? root.gap() : layout.rowGap;
+        boolean structureChanged = nextColumns != columns || grid != (layout != null);
+        boolean reset = nextMetrics != metrics || estimate != nextEstimate || measuredWidth != width || conditionChanged
+                || structureChanged || nextColumnGap != columnGap;
+        boolean spacingChanged = gap != nextGap, contentChanged = false, orderChanged = false;
         if (changed) {
             List<K> next = new ArrayList<>(current.size());
             Map<K, T> nextValues = new HashMap<>();
@@ -156,19 +174,32 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         }
         // 同键值更新只结束受影响高度的精确资格；前缀索引仅随结构或全局度量条件重建。
         if (orderChanged || reset || spacingChanged) {
+            if ((grid || layout != null) && reflow.isEmpty() && height > 0) {
+                // 估算校正不能先销毁仍在屏内的卡片。仅保留换代前的一个可见窗口，不累加预取范围。
+                for (int i = heights.at(offset); i < heights.size() && heights.start(i) < (long) offset + height;
+                        i = heights.nextVisible(i)) {
+                    K identity = heights.key(i);
+                    if (rows.containsKey(identity)) reflow.add(identity);
+                }
+            }
             if (!dataChanged && (reset || spacingChanged)) positioning.beginAnchor(offset);
-            heights.reconcile(order, nextEstimate, root.gap(), reset);
-            metrics = nextMetrics; estimate = nextEstimate; gap = root.gap(); measuredWidth = width; measuredCondition = nextCondition;
+            heights.reconcile(order, nextEstimate, nextGap, reset, nextColumns);
+            metrics = nextMetrics;
+            estimate = nextEstimate;
+            grid = layout != null;
+            columns = nextColumns;
+            columnGap = nextColumnGap;
+            gap = nextGap;
+            measuredWidth = width;
+            measuredCondition = nextCondition;
         }
         // 内部高度资格变化也须通过正式排列取得本批度量，不能只依赖单元格恰好改了节点属性。
         if (contentChanged || orderChanged || reset || spacingChanged) viewRevision.set(++revision);
-        if (orderChanged) logicalRevision.set(++logicalClock);
+        if (orderChanged || structureChanged) logicalRevision.set(++logicalClock);
         positioning.validate();
         Set<K> needed = new LinkedHashSet<>();
-        int prefetch = policy.overscan >= 0 ? policy.overscan : height;
-        int from = heights.at(Math.max(0L, (long) offset - prefetch));
-        long end = (long) offset + height + prefetch;
-        for (int i = from; i < heights.size() && heights.start(i) < end; i++) needed.add(heights.key(i));
+        reflow.retainAll(values.keySet());
+        needed.addAll(reflow);
         // 度量换代后保留原视口锚点，待取得新行高再完成锚定。
         positioning.retain(needed);
         if (navigationKey != null && values.containsKey(navigationKey)) needed.add(navigationKey);
@@ -177,6 +208,21 @@ final class VirtualCollectionController<T, K> implements SceneControl {
             boolean retained = contains(row.node, pressed);
             for (SceneNode focused : retainedFocus) retained |= contains(row.node, focused);
             if (values.containsKey(row.key) && retained) needed.add(row.key);
+        }
+        // 额外保留项也要连同本行兄弟一起度量。换列时不卸载持有焦点或手势的卡片。
+        if (columns > 1 && !needed.isEmpty()) {
+            Set<Integer> starts = new LinkedHashSet<>();
+            for (K identity : needed) starts.add(heights.first(heights.position(identity)));
+            for (int start : starts) {
+                int end = heights.after(start);
+                for (int i = start; i < end; i++) needed.add(heights.key(i));
+            }
+        }
+        int prefetch = policy.overscan >= 0 ? policy.overscan : height;
+        int from = heights.at(Math.max(0L, (long) offset - prefetch));
+        long end = grid && height == 0 ? 0 : (long) offset + height + prefetch;
+        for (int i = from; i < heights.size() && heights.start(i) < end; i = heights.nextVisible(i)) {
+            needed.add(heights.key(i));
         }
         List<SceneNode> nextNodes = new ArrayList<>();
         Map<K, Row<T, K>> nextRows = new LinkedHashMap<>();
@@ -231,20 +277,63 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         measured.clear();
         List<ChildPlacements.Entry> result = new ArrayList<>();
         Set<SceneNode> flow = new java.util.HashSet<>(children.flowChildren());
-        for (Row<T, K> row : rows.values()) {
-            int position = heights.position(row.key);
-            if (position < 0) continue;
-            if (!flow.contains(row.node)) { measured.put(row.node, -1); continue; }
-            MeasuredSize actual = children.measureChild(row.node, new Constraints(available, Integer.MAX_VALUE));
-            int rowWidth = row.node.width().mode == Size.Mode.FILL ? row.node.width().constrain(available) : actual.width;
-            measured.put(row.node, actual.height);
-            long y = (long) padding + heights.start(position);
-            if (y > Integer.MAX_VALUE) throw new IllegalArgumentException("集合行位置超出scene范围: " + row.key);
-            result.add(new ChildPlacements.Entry(row.node, new LayoutBox(padding, (int)y, rowWidth, actual.height)));
+        if (grid) {
+            arrangeGrid(children, flow, result, padding, available);
+        } else {
+            for (Row<T, K> row : rows.values()) {
+                int position = heights.position(row.key);
+                if (position < 0) continue;
+                if (!flow.contains(row.node)) { measured.put(row.node, -1); continue; }
+                MeasuredSize actual = children.measureChild(row.node, new Constraints(available, Integer.MAX_VALUE));
+                int rowWidth = row.node.width().mode == Size.Mode.FILL ? row.node.width().constrain(available) : actual.width;
+                measured.put(row.node, actual.height);
+                long y = (long) padding + heights.start(position);
+                if (y > Integer.MAX_VALUE) throw new IllegalArgumentException("集合行位置超出scene范围: " + row.key);
+                result.add(new ChildPlacements.Entry(row.node, new LayoutBox(padding, (int)y, rowWidth, actual.height)));
+            }
         }
-        long extent = (long) heights.extent() + padding * 2L;
+        // 首次取得正文宽度前，单列估算不是网格的真实总范围。
+        long extent = grid && width == 0 && height == 0 ? 0L : (long) heights.extent() + padding * 2L;
         if (extent > Integer.MAX_VALUE) throw new IllegalArgumentException("集合内容高度超出scene范围");
         return new ChildPlacements(result, new MeasuredSize(allocated.width, (int)extent));
+    }
+
+    private void arrangeGrid(SceneChildMeasurer children, Set<SceneNode> flow, List<ChildPlacements.Entry> result,
+            int padding, int available) {
+        // 收窄窗口的首批可能仍有上一批的列数；本次几何发布后按新宽度重新准备。
+        SceneGrid.Tracks tracks = new SceneGrid.Tracks(Math.max(available, (columns - 1) * columnGap), columns, columnGap);
+        List<SceneNode> line = new ArrayList<>();
+        for (Row<T, K> item : rows.values()) {
+            int position = heights.position(item.key);
+            line.add(flow.contains(item.node) ? item.node : null);
+            if (position + 1 != heights.after(position)) continue;
+            long y = (long) padding + heights.start(position);
+            if (y > Integer.MAX_VALUE) throw new IllegalArgumentException("集合行位置超出scene范围: " + item.key);
+            int actual = tracks.layoutRow(line, 0, line.size(), children, result, padding, (int) y);
+            int first = heights.first(position);
+            for (int i = 0; i < line.size(); i++) {
+                SceneNode node = rowNode(heights.key(first + i));
+                measured.put(node, line.get(i) == null ? -1 : actual);
+            }
+            line.clear();
+        }
+    }
+
+    private boolean commitHeights() {
+        int height = -1;
+        boolean corrected = false;
+        for (Row<T, K> item : rows.values()) {
+            Integer actual = measured.get(item.node);
+            if (actual == null) continue;
+            height = Math.max(height, actual);
+            if (columns > 1) {
+                int position = heights.position(item.key);
+                if (position + 1 != heights.after(position)) continue;
+            }
+            corrected |= height < 0 ? heights.omit(item.key) : heights.measure(item.key, height);
+            height = -1;
+        }
+        return corrected;
     }
 
     private void geometry(SceneGeometryView worldGeometry) {
@@ -260,12 +349,8 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         long intent = runtime.scrollIntentRevision(root);
         positioning.observeIntent(intent);
         if (nextWidth != width && !dataChanged) positioning.beginAnchor(offset);
-        boolean changed = nextWidth != width || nextHeight != height || nextOffset != offset || gap != root.gap();
-        boolean corrected = false;
-        for (Row<T, K> row : rows.values()) {
-            Integer actual = measured.get(row.node);
-            if (actual != null) corrected |= actual < 0 ? heights.omit(row.key) : heights.measure(row.key, actual);
-        }
+        boolean changed = nextWidth != width || nextHeight != height || nextOffset != offset || !grid && gap != root.gap();
+        boolean corrected = commitHeights();
         if (corrected && !dataChanged && intent == positioning.observedIntent()) positioning.beginAnchor(offset);
         width = nextWidth; height = nextHeight; offset = nextOffset;
         if (positioning.endPending()) {
@@ -286,6 +371,10 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         positioning.remember(offset);
         dataChanged = false;
         stableGeometry = corrected ? null : geometry;
+        if (!reflow.isEmpty() && !changed && !corrected && rangePrepared()) {
+            reflow.clear();
+            changed = true;
+        }
         if (changed || corrected) viewRevision.set(++revision);
     }
 
@@ -295,7 +384,8 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     }
 
     private boolean rangePrepared() {
-        for (int i = heights.at(offset); i < heights.size() && heights.start(i) < (long)offset + height; i++)
+        for (int i = heights.at(offset); i < heights.size() && heights.start(i) < (long) offset + height;
+                i = heights.nextVisible(i))
             if (!rows.containsKey(heights.key(i)) || !heights.known(heights.key(i))) return false;
         return true;
     }
@@ -431,22 +521,46 @@ final class VirtualCollectionController<T, K> implements SceneControl {
                     if (candidate == null) candidate = heights.key(position);
                     if (!values.containsKey(candidate)) return SceneFocusTraversal.Result.cancelled();
                     // 可见入口的END已搜索这些行，完整行序只推进尚未搜索的逻辑行。
-                    if (visibleKeys.contains(candidate)) { position = heights.position(candidate) + step; candidate = null; continue; }
-                    Row<T, K> row = rows.get(candidate);
-                    if (!Objects.equals(navigationKey, candidate)) { navigationKey = candidate; viewRevision.set(++revision); }
-                    if (row == null || row.node.runtime() != runtime) return SceneFocusTraversal.Result.waiting();
-                    if (geometry.get(row.node) == null && !Integer.valueOf(-1).equals(measured.get(row.node)))
-                        return SceneFocusTraversal.Result.waiting();
-                    if (search == null) search = runtime.beginDirectionalTraversal(Collections.singletonList(row.node), from, direction, start);
+                    int at = heights.position(candidate);
+                    if (search == null) {
+                        List<SceneNode> line = new ArrayList<>();
+                        int end = heights.after(at);
+                        for (int i = heights.first(at); i < end; i++) {
+                            K key = heights.key(i);
+                            if (visibleKeys.contains(key)) continue;
+                            Row<T, K> row = rows.get(key);
+                            if (row == null || row.node.runtime() != runtime || geometry.get(row.node) == null
+                                    && !Integer.valueOf(-1).equals(measured.get(row.node))) {
+                                retainLine(candidate);
+                                return SceneFocusTraversal.Result.waiting();
+                            }
+                            line.add(row.node);
+                        }
+                        if (line.isEmpty()) {
+                            position = step > 0 ? end : heights.first(at) - 1;
+                            candidate = null;
+                            continue;
+                        }
+                        retainLine(candidate);
+                        search = runtime.beginDirectionalTraversal(line, from, direction, start);
+                    }
                     SceneFocusTraversal.Result result = search.prepare(geometry);
                     if (closed) return SceneFocusTraversal.Result.cancelled();
                     if (result.status != SceneFocusTraversal.Result.Status.END) return result;
                     search.close(); search = null;
                     if (fromKey != null && !vertical) return SceneFocusTraversal.Result.end();
-                    position = heights.position(candidate) + step; candidate = null;
+                    position = step > 0 ? heights.after(at) : heights.first(at) - 1;
+                    candidate = null;
                 }
                 return SceneFocusTraversal.Result.end();
             }
+
+            private void retainLine(K key) {
+                if (Objects.equals(navigationKey, key)) return;
+                navigationKey = key;
+                viewRevision.set(++revision);
+            }
+
             public void close() {
                 if (closed) return;
                 closed = true;
@@ -491,6 +605,7 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     @Override public void paint(SceneNode node, SceneGeometryView geometry, PaintPlanBuilder target) { }
 
     private void dispose() {
+        reflow.clear();
         rows.clear(); values.clear(); measured.clear(); heights.clear(); order = Collections.emptyList();
         published = null; directionalEntryKeys = Collections.emptySet(); positioning.reset();
     }

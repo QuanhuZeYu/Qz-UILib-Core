@@ -19,6 +19,7 @@ final class CollectionComponentsPage {
         Signal<Integer> index = p.domain().signal(0);
         Signal<String> selected = p.domain().signal(null);
         Signal<Boolean> split = p.domain().signal(true);
+        Signal<Boolean> grid = p.domain().signal(false);
         ReadableSignal<List<String>> items =
                 p.domain()
                         .computed(
@@ -39,7 +40,11 @@ final class CollectionComponentsPage {
                                                 () -> value.get(),
                                                 null,
                                                 () -> selected.set(value.get()),
-                                                SceneAppearance.Role.ENTRY))
+                                                SceneAppearance.Role.ENTRY),
+                                () -> {
+                                    SceneVirtualList.Options options = new SceneVirtualList.Options();
+                                    return grid.get() ? options.grid(new SceneGrid.Policy(92, 6, 6)) : options;
+                                })
                         .node();
         SceneNode master =
                 SceneAppearance.column(8)
@@ -96,6 +101,8 @@ final class CollectionComponentsPage {
                 "主从工作区",
                 "宽窗口并列显示，窄窗口切换列表和详情。",
                 SceneSwitch.create(p, split, () -> "允许并列显示", theme, split::set),
+                SceneSwitch.create(p, grid, () -> "自动分列", theme, grid::set),
+                e.style.progress(() -> "分页进度", () -> (index.get() + 1) * 25),
                 workspace);
         e.section(
                 "未知总数分页",

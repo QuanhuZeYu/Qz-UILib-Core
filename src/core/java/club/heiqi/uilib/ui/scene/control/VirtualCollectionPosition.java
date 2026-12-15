@@ -166,8 +166,10 @@ final class VirtualCollectionPosition<K> {
         lastIntent = runtime.scrollIntentRevision(root);
         if (correction != null) return;
         int position = heights.at(offset);
-        K key = position < heights.size() ? heights.key(position) : null;
-        observed = new Anchor<>(key, key == null ? 0 : offset - heights.start(position), runtime.scrollIntentRevision(root));
+        long within = position < heights.size() ? offset - heights.start(position) : 0;
+        // 间距不属于可见正文；保留像素位置，不把空隙强行吸附到前一行尾部。
+        K key = position < heights.size() && within < heights.height(position) ? heights.key(position) : null;
+        observed = new Anchor<>(key, within, lastIntent);
     }
 
     private static boolean contains(SceneNode row, SceneNode target) {

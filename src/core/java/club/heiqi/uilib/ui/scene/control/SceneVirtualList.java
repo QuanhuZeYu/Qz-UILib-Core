@@ -14,15 +14,31 @@ import java.util.function.Function;
 public final class SceneVirtualList<T, K> {
     public static final class Options {
         final int estimate, overscan;
-        public Options() { this(0, -1); }
-        private Options(int estimate, int overscan) { this.estimate = estimate; this.overscan = overscan; }
+        final SceneGrid.Policy grid;
+
+        public Options() {
+            this(0, -1, null);
+        }
+
+        private Options(int estimate, int overscan, SceneGrid.Policy grid) {
+            this.estimate = estimate;
+            this.overscan = overscan;
+            this.grid = grid;
+        }
+
+        /** 按视口正文分列，末行沿用完整列槽。条目仍直接挂在集合下，换行不更换键或焦点。
+         * 视口不足一列时使用全部正文宽度；筛选由数据源表达，隐藏已挂载项不改变其余键的列序。 */
+        public Options grid(SceneGrid.Policy policy) {
+            return new Options(estimate, overscan, Objects.requireNonNull(policy, "网格策略"));
+        }
+
         public Options estimatedRowHeight(int pixels) {
             if (pixels <= 0) throw new IllegalArgumentException("估算行高须为正");
-            return new Options(pixels, overscan);
+            return new Options(pixels, overscan, grid);
         }
         public Options overscan(int pixels) {
             if (pixels < 0) throw new IllegalArgumentException("预取距离不能为负");
-            return new Options(estimate, pixels);
+            return new Options(estimate, pixels, grid);
         }
     }
 

@@ -49,7 +49,18 @@ public final class SceneLayouts {
     public static SceneNode center(SceneNode content) {
         return new SceneNode()
                 .size(Size.fill(1), Size.fill(1))
-                .control(new Center())
+                .control(new Center(0))
+                .add(Objects.requireNonNull(content));
+    }
+
+    /** 以正文宽度和宽高比确定自然高度，内容沿居中容器的尺寸意图排列。 */
+    public static SceneNode aspectRatio(SceneNode content, double widthOverHeight) {
+        if (!Double.isFinite(widthOverHeight) || widthOverHeight <= 0) {
+            throw new IllegalArgumentException("宽高比须为有限正数");
+        }
+        return new SceneNode()
+                .size(Size.fill(1), Size.natural())
+                .control(new Center(widthOverHeight))
                 .add(Objects.requireNonNull(content));
     }
 
@@ -251,6 +262,23 @@ public final class SceneLayouts {
     }
 
     private static final class Center extends Arrangement {
+        private final double ratio;
+
+        Center(double ratio) {
+            this.ratio = ratio;
+        }
+
+        @Override
+        public MeasuredSize measure(SceneNode node, Constraints limits, SceneTextMeasurer text,
+                SceneChildMeasurer children) {
+            if (ratio == 0) return super.measure(node, limits, text, children);
+            int width = limits.availableWidth == Integer.MAX_VALUE
+                    ? super.measure(node, limits, text, children).width : limits.availableWidth;
+            long height = Math.round(width / ratio);
+            if (height > Integer.MAX_VALUE) throw new IllegalArgumentException("比例容器高度超出像素范围");
+            return new MeasuredSize(width, (int) height);
+        }
+
         Result layout(Constraints limits, SceneChildMeasurer children) {
             List<ChildPlacements.Entry> placed = new ArrayList<>();
             int width = 0, height = 0;

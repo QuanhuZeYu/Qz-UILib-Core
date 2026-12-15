@@ -10,6 +10,7 @@ import club.heiqi.uilib.ui.scene.layout.SceneChildMeasurer;
 import club.heiqi.uilib.ui.scene.layout.SceneFlowLayout;
 import club.heiqi.uilib.ui.scene.layout.SceneGeometryView;
 import club.heiqi.uilib.ui.scene.layout.Size;
+import club.heiqi.uilib.ui.scene.motion.SceneMotion;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.paint.PaintPlanBuilder;
 import club.heiqi.uilib.ui.scene.paint.ScenePaintShapes;
@@ -404,6 +405,46 @@ public class SceneAppearance {
         SceneNode node = column(0).control(surface).add(content);
         surface.install(node);
         return node;
+    }
+
+    /** 独立轮廓只覆盖边缘；透明背景与透明轮廓均按原色保留。 */
+    public SceneNode card(SceneNode content, ReadableSignal<Integer> background, ReadableSignal<Integer> outline) {
+        return outlined(content, SceneControlMetrics.Kind.CARD, background, outline);
+    }
+
+    /** 采用面板圆角，不额外添加阴影、内距或子树裁剪。 */
+    public SceneNode panel(SceneNode content, ReadableSignal<Integer> background, ReadableSignal<Integer> outline) {
+        return outlined(content, SceneControlMetrics.Kind.PANEL, background, outline);
+    }
+
+    private SceneNode outlined(SceneNode content, SceneControlMetrics.Kind kind,
+            ReadableSignal<Integer> background, ReadableSignal<Integer> outline) {
+        Objects.requireNonNull(background, "背景来源");
+        Objects.requireNonNull(outline, "轮廓来源");
+        club.heiqi.uilib.ui.reactive.Owner owner = scope.child();
+        ReadableSignal<Integer> radius = page.domain().computed(owner, () -> colors.get().source.metrics(kind).radius);
+        SceneNode node = column(0).add(content).own(owner);
+        return node.bind(SceneMotion.background(background, () -> node.feedbackMotion() != null
+                        ? node.feedbackMotion() : colors.get().source.feedbackMotion))
+                .control(new Flow() {
+                    @Override
+                    public List<ReadableSignal<?>> paintDependencies(SceneNode self) {
+                        return Arrays.asList(radius, outline);
+                    }
+
+                    @Override
+                    public void paint(SceneNode self, SceneGeometryView geometry, PaintPlanBuilder paint) {
+                        SceneGeometryView.Entry entry = geometry.get(self);
+                        if (entry == null) return;
+                        ScenePaintShapes.rounded(paint, entry.box, entry.clip, self.background(), radius.get());
+                        ScenePaintShapes.roundedOutline(paint, entry.box, entry.clip, outline.get(), radius.get());
+                    }
+                });
+    }
+
+    /** 只读确定进度，百分比夹取到 0–100；可见性由调用方声明。 */
+    public SceneNode progress(ReadableSignal<String> name, ReadableSignal<Integer> percent) {
+        return SceneProgressBar.create(colors, name, percent);
     }
 
     /**
