@@ -1,9 +1,13 @@
 package club.heiqi.uilib.ui.scene.input;
 
 /** 无平台、不可变的单指针输入；坐标已由宿主转换到scene统一像素。
- * 宿主必须递交所有按钮的DOWN/UP。按钮0是标准激活键，其余按钮仅占位并吞尾。
+ * 宿主递交所有按钮的 DOWN/UP。只有主键可以激活，画布可单独声明辅助键手势。
  * 逐项按采集顺序递交，焦点、IME、键盘与拖放沿各自接口表达。 */
 public final class ScenePointerEvent {
+    public static final int PRIMARY = 0;
+    public static final int SECONDARY = 1;
+    public static final int MIDDLE = 2;
+
     public enum Kind {
         DOWN,
         MOVE,
@@ -18,6 +22,8 @@ public final class ScenePointerEvent {
 
     /** DOWN/UP为非负物理按钮号；其他事件为-1。 */
     public final int button;
+    /** 修饰键沿用命名键的映射，在时间与坐标转换中保留当次采样。 */
+    public final boolean primary, shift, alt, extra;
 
     public final int x, y, delta;
     public final double worldX, worldY, preciseX, preciseY;
@@ -31,10 +37,16 @@ public final class ScenePointerEvent {
         this(kind, button, x, y, delta, System.nanoTime(), ScrollPhase.DISCRETE);
     }
     private ScenePointerEvent(Kind kind, int button, int x, int y, int delta, long timeNanos, ScrollPhase phase) {
-        this(kind, button, x, y, delta, timeNanos, phase, x, y, club.heiqi.uilib.ui.scene.geometry.SceneTransform.IDENTITY);
+        this(kind, button, x, y, delta, timeNanos, phase, x, y,
+                club.heiqi.uilib.ui.scene.geometry.SceneTransform.IDENTITY, false, false, false, false);
     }
     private ScenePointerEvent(Kind kind, int button, double x, double y, int delta, long timeNanos, ScrollPhase phase,
-            double worldX, double worldY, club.heiqi.uilib.ui.scene.geometry.SceneTransform frame) {
+            double worldX, double worldY, club.heiqi.uilib.ui.scene.geometry.SceneTransform frame,
+            boolean primary, boolean shift, boolean alt, boolean extra) {
+        this.primary = primary;
+        this.shift = shift;
+        this.alt = alt;
+        this.extra = extra;
         this.worldX = worldX; this.worldY = worldY; preciseX = x; preciseY = y; this.frame = frame;
         this.timeNanos = timeNanos; this.scrollPhase = java.util.Objects.requireNonNull(phase, "滚动输入阶段");
         this.kind = kind;
@@ -44,7 +56,16 @@ public final class ScenePointerEvent {
         this.delta = delta;
     }
 
-    public ScenePointerEvent at(long timeNanos) { return new ScenePointerEvent(kind, button, preciseX, preciseY, delta, timeNanos, scrollPhase, worldX, worldY, frame); }
+    public ScenePointerEvent withModifiers(boolean primary, boolean shift, boolean alt, boolean extra) {
+        if (this.primary == primary && this.shift == shift && this.alt == alt && this.extra == extra) return this;
+        return new ScenePointerEvent(kind, button, preciseX, preciseY, delta, timeNanos, scrollPhase,
+                worldX, worldY, frame, primary, shift, alt, extra);
+    }
+
+    public ScenePointerEvent at(long timeNanos) {
+        return new ScenePointerEvent(kind, button, preciseX, preciseY, delta, timeNanos, scrollPhase,
+                worldX, worldY, frame, primary, shift, alt, extra);
+    }
     /** 从原 world 精确采样直接映射到当前坐标系。 */
     public ScenePointerEvent in(club.heiqi.uilib.ui.scene.layout.SceneGeometryView geometry) {
         club.heiqi.uilib.ui.scene.geometry.SceneTransform next = geometry.coordinateTransform();
@@ -52,11 +73,11 @@ public final class ScenePointerEvent {
         club.heiqi.uilib.ui.scene.geometry.SceneTransform inverse = next.inverse();
         if (inverse == null) throw new IllegalArgumentException("指针目标坐标系不可逆，必须先取消联系");
         return new ScenePointerEvent(kind, button, inverse.x(worldX, worldY), inverse.y(worldX, worldY), delta,
-                timeNanos, scrollPhase, worldX, worldY, next);
+                timeNanos, scrollPhase, worldX, worldY, next, primary, shift, alt, extra);
     }
     public ScenePointerEvent world() {
         return frame.identity() ? this : new ScenePointerEvent(kind, button, worldX, worldY, delta, timeNanos, scrollPhase,
-                worldX, worldY, club.heiqi.uilib.ui.scene.geometry.SceneTransform.IDENTITY);
+                worldX, worldY, club.heiqi.uilib.ui.scene.geometry.SceneTransform.IDENTITY, primary, shift, alt, extra);
     }
     /** 递交宿主直接滚动序列，MOMENTUM 沿用宿主已有动量。 */
     public static ScenePointerEvent scrollGesture(int x, int y, int delta, ScrollPhase phase, long timeNanos) {

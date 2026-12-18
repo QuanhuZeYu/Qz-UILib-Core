@@ -42,7 +42,7 @@ public interface SceneControl {
         return placeLayer(node, source.box, viewport, size);
     }
 
-    /** 当前有效 owner 在主键释放前更新位置意图，框架结算并准备新几何后再派 UP。
+    /** 当前有效 owner 在起手键释放前更新位置意图，框架结算并准备新几何后再派 UP。
      * 默认保留原位置；放下与激活由随后 UP 处理。 */
     default void preparePointerRelease(SceneNode node,
             club.heiqi.uilib.ui.scene.input.ScenePointerEvent event, SceneGeometryView geometry) {}
@@ -221,6 +221,20 @@ public interface SceneControl {
     default boolean capturesPointer() {
         return false;
     }
+
+    /** 辅助键只建立当前命中控件的独占手势，永远不触发点击或祖先代理激活。 */
+    default boolean capturesAuxiliaryButton(SceneNode node, int button) {
+        return false;
+    }
+
+    /** 需要子区域预览的控件可接收空闲移动。进入与离开仍由 hoverWithin 投影。 */
+    default boolean tracksHover() {
+        return false;
+    }
+
+    /** 在可写的输入阶段交付命中位置，不建立捕获、不改变焦点。 */
+    default void pointerHover(SceneNode node, club.heiqi.uilib.ui.scene.input.ScenePointerEvent event,
+            SceneGeometryView geometry) {}
 
     /** 是否让普通滚轮推动节点的轴向滚动位置；复合双轴视口可指定主滚轮轴。
      * 像素滚动、导航显露及范围计算不受影响，未消费事件仍由唯一路由交给祖先。 */

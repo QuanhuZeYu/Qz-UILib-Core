@@ -67,8 +67,13 @@ public class SceneAppearance {
             dark =
                     ((color >>> 16 & 255) * 299 + (color >>> 8 & 255) * 587 + (color & 255) * 114)
                             < 128000;
-            canvas = dark ? DARK_CANVAS : LIGHT_CANVAS;
-            tones = dark ? SceneColors.DARK : SceneColors.LIGHT;
+            if (source.workbench) {
+                canvas = dark ? 0xff1a1d22 : 0xffd6dbe2;
+                tones = dark ? SceneColors.WORKBENCH_DARK : SceneColors.WORKBENCH_LIGHT;
+            } else {
+                canvas = dark ? DARK_CANVAS : LIGHT_CANVAS;
+                tones = dark ? SceneColors.DARK : SceneColors.LIGHT;
+            }
             selected = tones.selected;
             accent = tones.accent;
             error = tones.error;
@@ -77,8 +82,8 @@ public class SceneAppearance {
             border = tones.border;
             text = tones.text;
             muted = tones.muted;
-            primary = text;
-            onPrimary = background;
+            primary = tones.primary;
+            onPrimary = tones.onPrimary;
             hover = tones.hover;
         }
 
@@ -110,7 +115,7 @@ public class SceneAppearance {
         }
 
         SceneTheme actionTheme(Role role) {
-            return mappedTheme(1, role == Role.PRIMARY ? onPrimary : text, 7, true);
+            return mappedTheme(1, role == Role.PRIMARY ? onPrimary : text, source.workbench ? 5 : 7, true);
         }
 
         private SceneTheme mappedTheme(
@@ -597,7 +602,8 @@ public class SceneAppearance {
             if (decoration != null) decoration.prepare(node, geometry);
             else if (fieldFrame != null && SceneFieldPaint.contains(node, target)) {
                 Palette p = colors.get();
-                fieldFrame.prepare(geometry.get(node), geometry, fieldRadius, motion.color(fill(node)), focused() ? p.muted : p.border);
+                int focus = p.source.workbench ? p.accent : p.muted;
+                fieldFrame.prepare(geometry.get(node), geometry, fieldRadius, motion.color(fill(node)), focused() ? focus : p.border);
             }
         }
 
@@ -630,12 +636,12 @@ public class SceneAppearance {
             boolean pressed =
                     target != null && target.runtime() != null && target.runtime().pressed(target);
             if (role == Role.PRIMARY) {
-                if (pressed) return p.accent;
+                if (pressed) return p.tones.primaryPressed;
                 return hover ? p.tones.primaryHover : p.primary;
             }
             if (role == Role.FIELD) return hover ? p.surface : p.background;
             if (pressed) return p.tones.pressed;
-            if (role == Role.ENTRY && selected.get()) return p.selected;
+            if (role == Role.ENTRY && selected.get()) return hover && p.source.workbench ? p.tones.pressed : p.selected;
             if (hover) return p.hover;
             return role == Role.GHOST || role == Role.ENTRY ? 0 : p.background;
         }

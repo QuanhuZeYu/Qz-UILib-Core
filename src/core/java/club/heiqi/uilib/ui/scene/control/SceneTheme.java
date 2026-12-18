@@ -14,6 +14,7 @@ public final class SceneTheme {
     public final int tooltip, tooltipText, padding, gap;
     public final SceneDensity density;
     public final SceneControlSize controlSize;
+    public final boolean workbench;
     private final TextStyle baseTextStyle;
     private final int basePadding, baseGap;
     private final boolean inheritedText, inheritedPadding, inheritedGap;
@@ -23,12 +24,13 @@ public final class SceneTheme {
             int disabled, int disabledText, int tooltip, int tooltipText, int padding, int gap) {
         this(textStyle, panel, button, hover, pressed, focus, disabled, disabledText, tooltip, tooltipText,
                 padding, gap, DEFAULT_FEEDBACK, DEFAULT_SPATIAL, SceneDensity.COMFORTABLE, SceneControlSize.REGULAR,
-                false, false, false);
+                false, false, false, false);
     }
     private SceneTheme(TextStyle textStyle, int panel, int button, int hover, int pressed, int focus,
             int disabled, int disabledText, int tooltip, int tooltipText, int padding, int gap,
             MotionSpec feedback, MotionSpec spatial, SceneDensity density, SceneControlSize size,
-            boolean inheritedText, boolean inheritedPadding, boolean inheritedGap) {
+            boolean inheritedText, boolean inheritedPadding, boolean inheritedGap, boolean workbench) {
+        this.workbench = workbench;
         this.density = Objects.requireNonNull(density, "控件密度");
         this.controlSize = Objects.requireNonNull(size, "控件尺寸角色");
         this.feedbackMotion = Objects.requireNonNull(feedback, "主题反馈动效");
@@ -48,7 +50,7 @@ public final class SceneTheme {
             int disabled, int disabledText, int tooltip, int tooltipText, int padding, int gap) {
         return new SceneTheme(style, panel, button, hover, pressed, focus, disabled, disabledText, tooltip, tooltipText,
                 padding, gap, DEFAULT_FEEDBACK, DEFAULT_SPATIAL, SceneDensity.COMFORTABLE, SceneControlSize.REGULAR,
-                true, true, true);
+                true, true, true, false);
     }
     /** 显式选择的标准预设保留原有字号；未指定主题的页面由 ThemeMode 提供基准。 */
     public static SceneTheme light() {
@@ -61,6 +63,17 @@ public final class SceneTheme {
 
     static SceneTheme page(boolean dark) {
         return standard(dark, 16);
+    }
+
+    /** 供多栏编辑器使用，保留页面基准字号与密度继承，蓝色指示选中、焦点和主操作。 */
+    public static SceneTheme workbench(boolean dark) {
+        SceneColors colors = dark ? SceneColors.WORKBENCH_DARK : SceneColors.WORKBENCH_LIGHT;
+        TextStyle style = new TextStyle("default", 16, colors.text)
+                .withDefaultHighlightColor(dark ? 0x887a5a16 : 0x88ffd54f);
+        return new SceneTheme(style, colors.background, colors.surface, colors.hover, colors.pressed,
+                colors.accent, colors.border, colors.muted, colors.text, colors.background, 6, 6,
+                DEFAULT_FEEDBACK, DEFAULT_SPATIAL, SceneDensity.COMFORTABLE, SceneControlSize.REGULAR,
+                true, true, true, true);
     }
 
     private static SceneTheme standard(boolean dark, int em) {
@@ -88,18 +101,18 @@ public final class SceneTheme {
             int disabled, int disabledText, int tooltip, int tooltipText) {
         return new SceneTheme(baseTextStyle, panel, button, hover, pressed, focus, disabled, disabledText,
                 tooltip, tooltipText, basePadding, baseGap, feedbackMotion, spatialMotion, density, controlSize,
-                inheritedText, inheritedPadding, inheritedGap);
+                inheritedText, inheritedPadding, inheritedGap, workbench);
     }
     private SceneTheme copy(TextStyle style, boolean inheritText, MotionSpec feedback, MotionSpec spatial,
             SceneDensity density, SceneControlSize size) {
         return new SceneTheme(style, panel, button, hover, pressed, focus, disabled, disabledText, tooltip, tooltipText,
-                basePadding, baseGap, feedback, spatial, density, size, inheritText, inheritedPadding, inheritedGap);
+                basePadding, baseGap, feedback, spatial, density, size, inheritText, inheritedPadding, inheritedGap, workbench);
     }
     /** 现代视觉只映射配色和自己的默认基准，保留上游字体来源与角色。 */
     SceneTheme appearance(TextStyle style, int panel, int button, int hover, int pressed, int focus,
             int disabled, int disabledText, int tooltip, int tooltipText, int padding, int gap, boolean inheritPadding) {
         return new SceneTheme(style, panel, button, hover, pressed, focus, disabled, disabledText, tooltip, tooltipText,
-                padding, gap, feedbackMotion, spatialMotion, density, controlSize, inheritedText, inheritPadding, true);
+                padding, gap, feedbackMotion, spatialMotion, density, controlSize, inheritedText, inheritPadding, true, workbench);
     }
     TextStyle baseTextStyle() { return baseTextStyle; }
     int symbolPadding() { int value = Math.max(4, basePadding / 2); return inheritedPadding ? spacing(value) : value; }

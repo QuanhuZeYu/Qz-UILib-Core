@@ -105,7 +105,7 @@ public final class SceneFramePipeline implements AutoCloseable {
         }
 
         boolean preparesPointerRelease() {
-            return kind == InputKind.POINTER && pointer.kind == ScenePointerEvent.Kind.UP && pointer.button == 0;
+            return kind == InputKind.POINTER && pointer.kind == ScenePointerEvent.Kind.UP;
         }
 
         static QueuedInput semantic(club.heiqi.uilib.ui.scene.semantics.SceneSemanticRequest request,

@@ -31,6 +31,7 @@ public final class ScenePageContext {
     public void inspectionRecording(ReadableSignal<Boolean> enabled) { runtime.inspectionRecording(enabled); }
     private final ReadableSignal<ThemeMode> themeMode;
     private final ReadableSignal<SceneTheme> theme;
+    private final Signal<ReadableSignal<SceneTheme>> themeSource;
     private final Signal<ReadableSignal<SceneDensity>> densitySource;
     private final ReadableSignal<SceneDensity> density;
     private final ReadableSignal<Integer> scrollStep;
@@ -56,7 +57,9 @@ public final class ScenePageContext {
                 : themes.bind(domain, scope);
         densitySource = domain.signal(() -> SceneDensity.COMFORTABLE);
         density = domain.computed(scope, () -> Objects.requireNonNull(densitySource.get().get(), "页面密度"));
-        theme = domain.computed(scope, () -> themeMode.get().sceneTheme().withDensity(density.get()));
+        themeSource = domain.signal(() -> themeMode.get().sceneTheme());
+        theme = domain.computed(scope, () -> Objects.requireNonNull(themeSource.get().get(), "页面主题")
+                .withDensity(density.get()));
         runtime.scrollbarTheme(theme);
         scrollStep = scrolling == null ? () -> club.heiqi.uilib.ui.scene.control.ScrollConfiguration.KEY.defaultValue()
                 : scrolling.bind(domain, scope);
@@ -66,6 +69,11 @@ public final class ScenePageContext {
     /** 将应用主题配置投影到页面域，供局部配色派生使用。 */
     public ReadableSignal<ThemeMode> themeMode() { return themeMode; }
     public ReadableSignal<SceneTheme> theme() { return theme; }
+    /** 页面统一的基础主题，密度由页面单独解析。来源可读取应用明暗状态，不能依赖主题自身。 */
+    public void theme(ReadableSignal<SceneTheme> source) {
+        domain.checkWrite();
+        themeSource.set(Objects.requireNonNull(source, "主题来源"));
+    }
     public ReadableSignal<SceneDensity> density() { return density; }
     /** 应用生效值；节点显式scrollStep继续覆盖此默认值。 */
     public ReadableSignal<Integer> scrollStep() { return scrollStep; }

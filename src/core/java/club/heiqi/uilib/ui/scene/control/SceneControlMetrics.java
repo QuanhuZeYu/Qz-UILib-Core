@@ -24,9 +24,7 @@ public final class SceneControlMetrics {
         gap = kind == Kind.TOOLTIP ? Math.max(theme.spacing(2), padding / 2) : theme.gap;
         iconGap = gap;
         iconSize = Math.max(1, Math.round(kind == Kind.SYMBOL ? em * 1.125f : em));
-        radius = kind == Kind.CARD || kind == Kind.PANEL ? theme.spacing(12)
-                : kind == Kind.MODERN_BUTTON || kind == Kind.FIELD || kind == Kind.TOOLTIP ? theme.spacing(8)
-                : kind == Kind.POPUP ? Math.max(1, padding) : kind == Kind.SCROLLBAR ? theme.spacing(3) : 0;
+        radius = radius(theme, kind, em, padding);
         sliderWidth = Math.round(em * 10);
         sliderHeight = Math.max(theme.spacing(28), Math.round(em * 2));
         sliderThickness = Math.max(theme.spacing(3), Math.round(em * .25f));
@@ -41,6 +39,26 @@ public final class SceneControlMetrics {
                 : Math.max(1, Math.round(em * 2.5f));
         popupWidth = Math.max(1, Math.round(em * 18));
     }
+    private static int radius(SceneTheme theme, Kind kind, float em, int padding) {
+        // 工作台的间距可以压缩，轮廓则跟随有效字号，紧凑窗口保留同样的层级。
+        switch (kind) {
+            case PANEL:
+                return theme.workbench ? Math.round(em) : theme.spacing(12);
+            case CARD:
+                return theme.workbench ? Math.round(em * .75f) : theme.spacing(12);
+            case MODERN_BUTTON:
+            case FIELD:
+            case TOOLTIP:
+                return theme.workbench ? Math.round(em * .5f) : theme.spacing(8);
+            case POPUP:
+                return Math.max(1, padding);
+            case SCROLLBAR:
+                return theme.spacing(3);
+            default:
+                return 0;
+        }
+    }
+
     public Object layoutKey() {
         List<Object> values = new ArrayList<>(Arrays.asList(kind, textStyle.layoutStyle(), padding, gap));
         switch (kind) {

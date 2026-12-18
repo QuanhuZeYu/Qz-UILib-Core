@@ -1861,6 +1861,19 @@ public final class SceneRuntime implements AutoCloseable {
         }
     }
 
+    void dispatchControlHover(SceneNode node, ScenePointerEvent event, SceneGeometryView geometry) {
+        command();
+        if (!interactive(node) || node.control() == null) return;
+        boolean previous = routing;
+        routing = true;
+        try {
+            SceneGeometryView local = geometry.asControl(node);
+            node.control().pointerHover(node, event.in(local), local);
+        } finally {
+            routing = previous;
+        }
+    }
+
     /** 对原目标执行捕获取消清理，并沿 routing 边界保护挂载声明。 */
     void dispatchControlCaptureLost(SceneNode node) {
         domain.checkWrite();

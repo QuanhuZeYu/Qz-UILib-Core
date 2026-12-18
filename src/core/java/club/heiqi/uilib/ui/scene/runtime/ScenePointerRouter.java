@@ -20,6 +20,7 @@ public final class ScenePointerRouter implements AutoCloseable {
     private final SceneWheelRouting wheel;
     private final Set<Integer> buttons = new HashSet<>();
     private MountHandle owner;
+    private int ownerButton = -1;
     private Object ownerTarget;
     private boolean capturedContact;
     SceneNode inspectionPressed() { return owner != null && owner.active() ? owner.node() : null; }
@@ -140,7 +141,11 @@ public final class ScenePointerRouter implements AutoCloseable {
         if (owner == target) return;
         owner = target;
         pressedTarget.set(target == null ? null : target.node());
-        if (target == null) { ownerTarget = null; capturedContact = false; }
+        if (target == null) {
+            ownerTarget = null;
+            capturedContact = false;
+            ownerButton = -1;
+        }
         runtime.invalidatePaint();
     }
 
@@ -191,7 +196,7 @@ public final class ScenePointerRouter implements AutoCloseable {
     public void prepareRelease(ScenePointerEvent event, SceneGeometryView geometry) {
         checkAccess();
         prepare(geometry);
-        if (event.kind != ScenePointerEvent.Kind.UP || event.button != 0
+        if (event.kind != ScenePointerEvent.Kind.UP || event.button != ownerButton
                 || !buttons.contains(event.button) || owner == null || !owner.active()) return;
         updatePointerPosition(event);
         runtime.prepareControlPointerRelease(owner.node(), event, geometry);
@@ -257,12 +262,22 @@ public final class ScenePointerRouter implements AutoCloseable {
             runtime.invalidatePaint();
     }
 
-    /** 每次新按下都占物理位置，只有空闲时的主键能建立手势或清除外部焦点。 */
+    /** 只有空闲时的第一键能取得所有权。辅助键既不清空外部焦点，也不向后层穿透。 */
     private void routeDown(ScenePointerEvent event, SceneGeometryView geometry) {
         boolean idle = buttons.isEmpty();
-        if (!buttons.add(event.button)) return;
-        if (!idle || event.button != 0) return;
+        if (!buttons.add(event.button) || !idle) return;
         SceneHitTester.Target target = hits.target(runtime, geometry, x, y);
+        if (event.button != ScenePointerEvent.PRIMARY) {
+            if (target == null || target.node.control() == null) return;
+            SceneNode hit = target.node;
+            if (!runtime.domain().readOnly(() -> hit.control().capturesAuxiliaryButton(hit, event.button))) return;
+            ownerButton = event.button;
+            ownerTarget = target.identity;
+            setOwner(runtime.captureMount(hit));
+            capturedContact = true;
+            runtime.dispatchControlPointer(hit, event, geometry);
+            return;
+        }
         if (target == null) {
             blurOutsideFocus(geometry);
             return;
@@ -289,6 +304,7 @@ public final class ScenePointerRouter implements AutoCloseable {
             }
         }
         ownerTarget = identity;
+        ownerButton = ScenePointerEvent.PRIMARY;
         setOwner(runtime.captureMount(hit));
         return hit;
     }
@@ -302,19 +318,26 @@ public final class ScenePointerRouter implements AutoCloseable {
     }
 
     private void routeMove(ScenePointerEvent event, SceneGeometryView geometry) {
-        if (owner != null && owner.active())
+        if (owner != null && owner.active()) {
             runtime.dispatchControlPointer(owner.node(), event, geometry);
+        } else if (buttons.isEmpty()) {
+            SceneNode hit = hovered(geometry);
+            if (hit != null && hit.control() != null && hit.control().tracksHover()) {
+                runtime.dispatchControlHover(hit, event, geometry);
+            }
+        }
     }
 
-    /** 已知主键释放时核验原目标，handler 前结束 owner，确保本段只激活一次。 */
+    /** 只有起手键能结束捕获。先清所有权再交付 UP，主键还需按原目标核验激活。 */
     private void routeUp(ScenePointerEvent event, SceneGeometryView geometry) {
         if (!buttons.remove(event.button)) return;
-        if (event.button != 0 || owner == null) return;
+        if (event.button != ownerButton || owner == null) return;
         MountHandle activation = owner;
         Object identity = ownerTarget;
         setOwner(null);
         if (activation.active())
             runtime.dispatchControlPointer(activation.node(), event, geometry);
+        if (event.button != ScenePointerEvent.PRIMARY) return;
         SceneHitTester.Target release = hits.target(runtime, geometry, x, y);
         if (activation.active()
                 && release != null
