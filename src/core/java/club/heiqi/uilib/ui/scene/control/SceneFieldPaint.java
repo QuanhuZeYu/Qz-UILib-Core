@@ -6,6 +6,7 @@ import club.heiqi.uilib.ui.scene.layout.SceneGeometryView;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.paint.PaintCommand;
 import club.heiqi.uilib.ui.scene.paint.PaintPlanBuilder;
+import club.heiqi.uilib.ui.scene.paint.ScenePaintShapes;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 import java.lang.ref.WeakReference;
 import java.util.Collections;
@@ -87,9 +88,7 @@ final class SceneFieldPaint {
 
     /** 仅在正式绘制准备中更新几何/命令缓存；paint 只追加不可变载荷。 */
     static final class Frame {
-        private static final int SAMPLES = 4, SAMPLE_COUNT = SAMPLES * SAMPLES;
-        private int preparedRadius = -1, maskRadius = -1;
-        private int[] innerCorner = new int[0], ringCorner = new int[0];
+        private int preparedRadius = -1;
         private LayoutBox box, clip;
         private List<PaintCommand> commands = Collections.emptyList();
         private int fillColor, edgeColor;
@@ -102,14 +101,10 @@ final class SceneFieldPaint {
                 return;
             }
             int radius = Math.max(0, Math.min(requested, Math.min(entry.box.width, entry.box.height) / 2));
-            if (maskRadius != radius) {
-                coverage(radius);
-                maskRadius = radius;
-            }
             if (!same(box, entry.box) || preparedRadius != radius || !same(clip, entry.clip)
                     || fillColor != fill || edgeColor != edge) {
                 PaintPlanBuilder prepared = new PaintPlanBuilder();
-                surface(prepared, entry.box, entry.clip, fill, edge, radius);
+                ScenePaintShapes.roundedFrame(prepared, entry.box, entry.clip, fill, edge, radius);
                 commands = prepared.build().commands();
                 fillColor = fill;
                 edgeColor = edge;
@@ -121,70 +116,6 @@ final class SceneFieldPaint {
 
         void paint(PaintPlanBuilder target) {
             for (int i = 0; i < commands.size(); i++) target.add(commands.get(i));
-        }
-
-        private void coverage(int radius) {
-            innerCorner = new int[radius * radius];
-            ringCorner = new int[radius * radius];
-            double outer = (double) radius * radius, inner = (double) (radius - 1) * (radius - 1);
-            // 延续 ScenePaintShapes 的圆方程和 4x4 采样，内区与 ring 的几何样本互斥。
-            for (int y = 0; y < radius; y++) for (int x = 0; x < radius; x++)
-                for (int sy = 0; sy < SAMPLES; sy++) for (int sx = 0; sx < SAMPLES; sx++) {
-                    double dx = radius - x - (sx + .5) / SAMPLES, dy = radius - y - (sy + .5) / SAMPLES;
-                    double squared = dx * dx + dy * dy;
-                    if (squared <= inner) innerCorner[y * radius + x]++;
-                    else if (squared <= outer) ringCorner[y * radius + x]++;
-                }
-        }
-
-        private void surface(PaintPlanBuilder target, LayoutBox b, LayoutBox clip, int fill, int edge, int r) {
-            int inset = Math.max(1, r), border = sampled(fill, edge, 0, SAMPLE_COUNT);
-            // 中段、直边及四角的像素区域互不覆盖；radius 0 与单像素尺寸沿同一分区处理。
-            rect(target, clip, fill, b.x + 1, b.y + inset, b.width - 2, b.height - inset * 2);
-            rect(target, clip, fill, b.x + r, b.y + 1, b.width - r * 2, r - 1);
-            rect(target, clip, fill, b.x + r, b.y + b.height - r, b.width - r * 2, r - 1);
-            rect(target, clip, border, b.x + r, b.y, b.width - r * 2, 1);
-            if (b.height > 1) rect(target, clip, border, b.x + r, b.y + b.height - 1, b.width - r * 2, 1);
-            rect(target, clip, border, b.x, b.y + inset, 1, b.height - inset * 2);
-            if (b.width > 1) rect(target, clip, border, b.x + b.width - 1, b.y + inset, 1, b.height - inset * 2);
-            for (int y = 0; y < r; y++) {
-                int start = 0, color = sampled(fill, edge, innerCorner[y * r], ringCorner[y * r]);
-                for (int x = 1; x <= r; x++) {
-                    int next = x == r ? 0 : sampled(fill, edge, innerCorner[y * r + x], ringCorner[y * r + x]);
-                    if (x == r || next != color) {
-                        // 将同色内区合并成行段，收敛圆角绘制命令量。
-                        rect(target, clip, color, b.x + start, b.y + y, x - start, 1);
-                        rect(target, clip, color, b.x + b.width - x, b.y + y, x - start, 1);
-                        rect(target, clip, color, b.x + start, b.y + b.height - y - 1, x - start, 1);
-                        rect(target, clip, color, b.x + b.width - x, b.y + b.height - y - 1, x - start, 1);
-                        start = x;
-                        color = next;
-                    }
-                }
-            }
-        }
-
-        private static int sampled(int fill, int edge, int inner, int ring) {
-            int fillAlpha = fill >>> 24, edgeAlpha = edge >>> 24;
-            // 先在预乘域求 i*fill + r*(edge over fill)，再编码现有 straight ARGB 载荷。
-            // 不可把完整外轮廓 fill 与独立 ring 再次 source-over：r8 的 (3,1) 仅有 9/16 ring，
-            // 不透明边色必须完全遮住这些样本的 panel；半透明边色下仍保留合法的 panel 透色。
-            int fillWeight = fillAlpha * (inner * 255 + ring * (255 - edgeAlpha));
-            int edgeWeight = edgeAlpha * ring * 255, weight = fillWeight + edgeWeight;
-            int denominator = SAMPLE_COUNT * 255;
-            int alpha = (weight + denominator / 2) / denominator;
-            if (alpha == 0) return 0;
-            int color = alpha << 24;
-            for (int shift = 0; shift < 24; shift += 8) {
-                int channel = ((fill >>> shift & 255) * fillWeight + (edge >>> shift & 255) * edgeWeight + weight / 2) / weight;
-                color |= channel << shift;
-            }
-            return color;
-        }
-
-        private static void rect(PaintPlanBuilder target, LayoutBox clip, int color, int x, int y, int width, int height) {
-            if (width > 0 && height > 0 && (color >>> 24) != 0)
-                target.add(PaintCommand.rect(new LayoutBox(x, y, width, height), clip, color));
         }
 
         private static boolean same(LayoutBox a, LayoutBox b) {

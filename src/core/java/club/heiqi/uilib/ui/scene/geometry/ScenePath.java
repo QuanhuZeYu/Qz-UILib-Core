@@ -8,6 +8,12 @@ import java.util.Objects;
 
 /** 局部坐标中的不可变路径；曲线只在当前几何需要的像素精度下展平。 */
 public final class ScenePath {
+    /** 将屏幕上的曲线误差换回局部单位。描边、命中和形状裁剪共用同一精度。 */
+    public static double curveTolerance(double scale) {
+        if (scale < 0 || !Double.isFinite(scale)) throw new IllegalArgumentException("路径缩放须非负且有限");
+        return .125 / Math.max(1e-12, scale);
+    }
+
     public enum FillRule { NON_ZERO, EVEN_ODD }
     private enum Kind { MOVE, LINE, QUAD, CUBIC, ARC, CLOSE }
     private static final class Segment {

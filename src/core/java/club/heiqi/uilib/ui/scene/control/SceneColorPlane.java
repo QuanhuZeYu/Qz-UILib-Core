@@ -259,7 +259,7 @@ final class SceneColorPlane implements SceneControl {
             vertices = new double[] {cx + radius, cy, cx - radius / 2, cy - halfHeight,
                     cx - radius / 2, cy + halfHeight};
             triangle = SceneMesh.triangles(vertices);
-            error = .25 / scale;
+            error = ScenePath.curveTolerance(scale);
             int desired = (int) Math.min(2046, Math.max(72, Math.ceil(Math.PI * 2 * outer * scale / 3)));
             int steps = Math.min(2046, (desired + 5) / 6 * 6);
             double[] positions = new double[steps * 12];

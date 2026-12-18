@@ -83,7 +83,8 @@ public final class SceneVector {
             Model value=model();double scale=geometry.coordinateTransform().maximumScale();if(scale==0)return;
             SceneTransform fit=SceneTransform.scale(entry.box.width/value.viewWidth,entry.box.height/value.viewHeight)
                     .multiply(SceneTransform.translation(-value.viewX,-value.viewY));
-            double error=.25/scale/fit.maximumScale();boolean filled=value.fill!=null;
+            double error = ScenePath.curveTolerance(scale) / fit.maximumScale();
+            boolean filled = value.fill != null;
             if(lastPath!=value.path||!Objects.equals(lastStroke,value.stroke)||lastFilled!=filled||lastWidth!=entry.box.width||lastHeight!=entry.box.height
                     ||lastX!=value.viewX||lastY!=value.viewY||lastViewWidth!=value.viewWidth||lastViewHeight!=value.viewHeight||lastError!=error){
                 fill=filled?value.path.fillMesh(error).transformed(fit):SceneMesh.EMPTY;

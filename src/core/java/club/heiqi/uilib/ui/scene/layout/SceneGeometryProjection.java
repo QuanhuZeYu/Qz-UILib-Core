@@ -1,6 +1,7 @@
 package club.heiqi.uilib.ui.scene.layout;
 
 import club.heiqi.uilib.ui.scene.geometry.SceneTransform;
+import club.heiqi.uilib.ui.scene.geometry.ScenePath;
 import club.heiqi.uilib.ui.scene.geometry.SceneMesh;
 import club.heiqi.uilib.ui.scene.geometry.SceneClipRegion;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
@@ -51,15 +52,14 @@ final class SceneGeometryProjection {
         SceneTransform matrix = base.multiply(SceneTransform.around(box.x, box.y, presented));
         SceneClipRegion own = node.clip() ? SceneClipRegion.rectangle(box).transformed(matrix) : SceneClipRegion.UNBOUNDED;
         if (node.shapeClip() != null) {
-            double scale = matrix.maximumScale();
-            double error = scale == 0 ? .25 : .25 / scale;
+            double error = ScenePath.curveTolerance(matrix.maximumScale());
             SceneMesh shape = node.shapeClip().resolve(box.width, box.height, error)
                     .transformed(matrix.multiply(SceneTransform.translation(box.x, box.y)));
             own = own.intersect(shape);
         }
         clip = clip.intersect(own);
         club.heiqi.uilib.ui.scene.geometry.SceneShape hitShape = node.control() == null ? null : node.control().hitShape(node);
-        SceneMesh hit = hitShape == null ? null : hitShape.resolve(box.width, box.height, .25 / Math.max(1e-12, matrix.maximumScale()))
+        SceneMesh hit = hitShape == null ? null : hitShape.resolve(box.width, box.height, ScenePath.curveTolerance(matrix.maximumScale()))
                 .transformed(matrix.multiply(SceneTransform.translation(box.x, box.y)));
         SceneGeometryView.Entry projected = entry.projected(matrix, clip, hit, own, effect);
         resolved.put(node, projected);

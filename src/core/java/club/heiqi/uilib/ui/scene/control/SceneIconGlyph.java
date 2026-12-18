@@ -10,7 +10,7 @@ import java.util.Map;
 
 /** 有限标准符号的 coverage 展开；只缓存形状/实际像素大小，颜色和节点不进入缓存。 */
 final class SceneIconGlyph {
-    private static final int SAMPLES=4;
+    private static final int SAMPLES = 8;
     private static final Map<Long,int[]> MASKS=new LinkedHashMap<Long,int[]>(32,.75f,true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Long,int[]> entry) { return size()>64; }
     };

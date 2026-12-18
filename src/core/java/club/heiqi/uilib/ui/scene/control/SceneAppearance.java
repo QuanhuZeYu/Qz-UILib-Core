@@ -441,8 +441,7 @@ public class SceneAppearance {
                     public void paint(SceneNode self, SceneGeometryView geometry, PaintPlanBuilder paint) {
                         SceneGeometryView.Entry entry = geometry.get(self);
                         if (entry == null) return;
-                        ScenePaintShapes.rounded(paint, entry.box, entry.clip, self.background(), radius.get());
-                        ScenePaintShapes.roundedOutline(paint, entry.box, entry.clip, outline.get(), radius.get());
+                        ScenePaintShapes.roundedFrame(paint, entry.box, entry.clip, self.background(), outline.get(), radius.get());
                     }
                 });
     }
@@ -684,20 +683,8 @@ public class SceneAppearance {
                                                     ? SceneControlMetrics.Kind.CARD
                                                     : SceneControlMetrics.Kind.MODERN_BUTTON)
                             .radius;
-            ScenePaintShapes.rounded(paint, e.box, e.clip, edge, radius);
-            if (edge != fill) {
-                ScenePaintShapes.rounded(
-                        paint,
-                        new LayoutBox(
-                                e.box.x + 1,
-                                e.box.y + 1,
-                                Math.max(0, e.box.width - 2),
-                                Math.max(0, e.box.height - 2)),
-                        e.clip,
-                        fill,
-                        radius - 1);
-            }
-            if (focused) SceneControlPaint.focus(paint, e.box, e.clip, p.source.focus, radius);
+            if (focused) edge = p.source.focus;
+            ScenePaintShapes.roundedFrame(paint, e.box, e.clip, fill, edge == fill ? 0 : edge, radius);
         }
     }
 }

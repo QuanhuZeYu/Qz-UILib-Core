@@ -289,9 +289,7 @@ final class ScenePopupList<T, K> {
         @Override public void paint(SceneNode n, SceneGeometryView geometry, PaintPlanBuilder paint) {
             SceneGeometryView.Entry entry = geometry.get(n); SceneTheme value = theme.get();
             int radius = metrics.get().radius;
-            ScenePaintShapes.rounded(paint, entry.box, entry.clip, value.disabled, radius);
-            ScenePaintShapes.rounded(paint, new LayoutBox(entry.box.x + 1, entry.box.y + 1, Math.max(0, entry.box.width - 2), Math.max(0, entry.box.height - 2)),
-                    entry.clip, value.panel, Math.max(1, radius - 1));
+            ScenePaintShapes.roundedFrame(paint, entry.box, entry.clip, value.panel, value.disabled, radius);
         }
         @Override public Object pointerTarget(SceneNode n, SceneGeometryView geometry, int x, int y) {
             SceneGeometryView.Entry entry = geometry.get(n);
