@@ -61,7 +61,10 @@ public final class OrderedQuadCollector {
         // 按固定 EBO 的两个三角形分别裁剪，保留采样属性与图元顺序。
         SceneMesh mask = region.mesh();
         clipTriangle(mask, prepared, world, 0, 1, 2);
-        clipTriangle(mask, prepared, world, 0, 2, 3);
+        // 路径三角形用重复末点适配四顶点载荷，跳过退化的后半片及其临时属性数组。
+        if (world.x2 != world.x3 || world.y2 != world.y3) {
+            clipTriangle(mask, prepared, world, 0, 2, 3);
+        }
     }
 
     /** 接收已转到世界坐标的载荷，供原图元与裁剪输出共同提交。 */

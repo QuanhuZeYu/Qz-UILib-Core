@@ -35,12 +35,20 @@ public final class SceneClipRegion {
     }
     public SceneClipRegion intersect(SceneClipRegion other){
         Objects.requireNonNull(other);if(this==other||other.unbounded())return this;if(unbounded())return other;if(empty()||other.empty())return EMPTY;
+        // 视口完整包住现有轮廓时保留原网格。包络只能证明矩形包含轮廓，不能反推任意形状包含矩形。
+        if (rectangular() && encloses(bounds, other.bounds)) return other;
+        if (other.rectangular() && encloses(other.bounds, bounds)) return this;
         if(rectangular()&&other.rectangular()){
             long left=Math.max(bounds.x,other.bounds.x),top=Math.max(bounds.y,other.bounds.y),right=Math.min((long)bounds.x+bounds.width,(long)other.bounds.x+other.bounds.width),
                     bottom=Math.min((long)bounds.y+bounds.height,(long)other.bounds.y+other.bounds.height);
             return right<=left||bottom<=top?EMPTY:rectangle(new LayoutBox((int)left,(int)top,(int)(right-left),(int)(bottom-top)));
         }
         return of(mesh().intersection(other.mesh()));
+    }
+    private static boolean encloses(LayoutBox outer, LayoutBox inner) {
+        return inner != null && outer.x <= inner.x && outer.y <= inner.y
+                && (long) outer.x + outer.width >= (long) inner.x + inner.width
+                && (long) outer.y + outer.height >= (long) inner.y + inner.height;
     }
     public SceneClipRegion intersect(SceneMesh mesh){return intersect(of(mesh));}
     public SceneMesh clip(SceneMesh subject){if(unbounded())return subject;if(empty())return SceneMesh.EMPTY;return subject.intersection(mesh());}

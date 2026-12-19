@@ -216,10 +216,13 @@ public final class PaintCommand {
         PaintCommand source=branchSource==null?null:branchSource.withGeometry(outer,externalClip,mapped);
         SceneTransform combined=outer.multiply(transform);SceneClipRegion region=shapeClip.transformed(outer).intersect(externalClip);
         LayoutBox localClip=clip;
-        // 单位变换下将矩形区域归回原 clip 字段，保持矩形回放与平移语义。
-        if(combined.identity()&&(region.unbounded()||region.rectangular())){
-            if(!region.unbounded())localClip=clip==null?region.bounds():clip.intersect(region.bounds());
-            region=SceneClipRegion.UNBOUNDED;
+        // 空区域在任何局部坐标系中都为空。保留零尺寸 clip，宿主可直接跳过完全被裁掉的图像。
+        if (region.empty()) {
+            localClip = region.bounds();
+            region = SceneClipRegion.UNBOUNDED;
+        } else if (combined.identity() && region.rectangular()) {
+            localClip = clip == null ? region.bounds() : clip.intersect(region.bounds());
+            region = SceneClipRegion.UNBOUNDED;
         }
         PaintCommand result=new PaintCommand(kind,box,localClip,color,text,image,pending,failed,ready,source,line,video,mesh,combined,region,true,vertexColors,hostSurface);
         mapped.put(this,result);return result;
