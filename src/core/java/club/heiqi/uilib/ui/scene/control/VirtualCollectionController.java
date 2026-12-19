@@ -3,8 +3,10 @@ package club.heiqi.uilib.ui.scene.control;
 import club.heiqi.uilib.ui.reactive.Observation;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
+import club.heiqi.uilib.ui.scene.geometry.SceneTransform;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.input.SceneFocusTraversal;
+import club.heiqi.uilib.ui.scene.input.SceneFocusTraversal.Result;
 import club.heiqi.uilib.ui.scene.input.SceneNavigationEvent;
 import club.heiqi.uilib.ui.scene.layout.ChildPlacements;
 import club.heiqi.uilib.ui.scene.layout.Constraints;
@@ -21,6 +23,7 @@ import club.heiqi.uilib.ui.scene.runtime.SceneRuntime;
 import club.heiqi.uilib.ui.scene.text.SceneTextMeasurer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -33,6 +36,8 @@ import java.util.function.Function;
 
 /** 行视图的拥有与呈现协调；纯度量留在索引，实际节点始终走同一runtime。 */
 final class VirtualCollectionController<T, K> implements SceneControl {
+    private enum DataChange { NONE, CONTENT, ORDER }
+
     private static final class Row<T, K> {
         final K key;
         final Signal<T> value;
@@ -50,7 +55,7 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     private final ReadableSignal<SceneControlMetrics> controlMetrics;
     private Object measuredCondition;
     private final VirtualHeightIndex<K> heights = new VirtualHeightIndex<>();
-    private final Map<K, T> values = new HashMap<>();
+    private Map<K, T> values = Collections.emptyMap();
     private final Map<K, Row<T, K>> rows = new LinkedHashMap<>();
     private final Set<K> reflow = new LinkedHashSet<>();
     private final Signal<Long> viewRevision, logicalRevision;
@@ -65,8 +70,7 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     private int columns = 1, columnGap;
     private boolean grid;
     private long metrics = Long.MIN_VALUE, revision;
-    private K navigationKey;
-    private Set<K> directionalEntryKeys = Collections.emptySet();
+    private Set<K> navigationRows = Collections.emptySet();
     private VirtualCollectionPosition<K> positioning;
     private boolean dataChanged;
     private List<T> published;
@@ -124,7 +128,9 @@ final class VirtualCollectionController<T, K> implements SceneControl {
             return new BindingActivation() {
                 public void refresh() { observation.refresh(); }
                 public void close() {
-                    active = false; navigationKey = null; directionalEntryKeys = Collections.emptySet(); positioning.reset();
+                    active = false;
+                    navigationRows = Collections.emptySet();
+                    positioning.reset();
                     observation.close();
                     reflow.clear();
                     width = height = offset = 0; measured.clear(); measuredWidth = -1; stableGeometry = null;
@@ -135,14 +141,59 @@ final class VirtualCollectionController<T, K> implements SceneControl {
 
     private void settle(List<T> current) {
         viewRevision.get();
-        List<SceneNode> retainedFocus = runtime.focusRouter().retainedFocus().get();
-        SceneNode pressed = runtime.pointerRouter().pressedTarget().get();
         SceneVirtualList.Options policy = Objects.requireNonNull(options.get(), "集合选项");
+        DataChange change = publish(Objects.requireNonNull(current, "集合数据"));
+        updateMetrics(policy, change);
+        positioning.validate();
+        Set<K> retained = retainedRows();
+        boolean hasRetainedRows = !retained.isEmpty();
+        // 普通滚动已按索引去重、排序，只有视口外还有保留项时才需合并键集。
+        Collection<K> needed = hasRetainedRows ? retained : new ArrayList<>(rows.size());
+        includeViewport(needed, policy);
+        if (change != DataChange.ORDER && sameRows(needed, hasRetainedRows)) {
+            if (change == DataChange.CONTENT) {
+                for (Row<T, K> row : rows.values()) row.value.set(values.get(row.key));
+            }
+            return;
+        }
+        reconcileRows(needed, hasRetainedRows, change);
+    }
+
+    private DataChange publish(List<T> current) {
+        if (current == published) return DataChange.NONE;
+        List<K> next = new ArrayList<>(current.size());
+        Map<K, T> nextValues = new HashMap<>();
+        boolean contentChanged = false;
+        for (T value : current) {
+            K identity = Objects.requireNonNull(key.apply(value), "集合键");
+            if (nextValues.containsKey(identity)) {
+                throw new IllegalArgumentException("集合业务键重复: " + root.id() + " / " + identity);
+            }
+            nextValues.put(identity, value);
+            next.add(identity);
+            if (!Objects.equals(values.get(identity), value)) {
+                heights.stale(identity);
+                contentChanged = true;
+            }
+        }
+        boolean orderChanged = !order.equals(next);
+        values = nextValues;
+        order = next;
+        published = current;
+        if (orderChanged) {
+            dataChanged = true;
+            positioning.dataReordered();
+            return DataChange.ORDER;
+        }
+        if (!contentChanged) return DataChange.NONE;
+        if (!dataChanged) positioning.beginAnchor(offset);
+        return DataChange.CONTENT;
+    }
+
+    private void updateMetrics(SceneVirtualList.Options policy, DataChange change) {
         SceneControlMetrics currentMetrics = controlMetrics.get();
         int nextEstimate = policy.estimate > 0 ? policy.estimate : currentMetrics.rowHeightEstimate;
         long nextMetrics = runtime.metricsRevision().get();
-        Objects.requireNonNull(current, "集合数据");
-        boolean changed = current != published;
         // 高度条件包含当前角色度量，密度变化后沿原锚点重新准备实际行高。
         Object nextCondition = Arrays.asList(measurementCondition.get(), currentMetrics.layoutKey());
         boolean conditionChanged = !Objects.equals(measuredCondition, nextCondition);
@@ -153,31 +204,14 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         boolean structureChanged = nextColumns != columns || grid != (layout != null);
         boolean reset = nextMetrics != metrics || estimate != nextEstimate || measuredWidth != width || conditionChanged
                 || structureChanged || nextColumnGap != columnGap;
-        boolean spacingChanged = gap != nextGap, contentChanged = false, orderChanged = false;
-        if (changed) {
-            List<K> next = new ArrayList<>(current.size());
-            Map<K, T> nextValues = new HashMap<>();
-            for (T value : current) {
-                K identity = Objects.requireNonNull(key.apply(value), "集合键");
-                if (nextValues.containsKey(identity))
-                    throw new IllegalArgumentException("集合业务键重复: " + root.id() + " / " + identity);
-                nextValues.put(identity, value); next.add(identity);
-                T before = values.get(identity);
-                if (!Objects.equals(before, value)) { heights.stale(identity); contentChanged = true; }
-            }
-            orderChanged = !order.equals(next);
-            dataChanged |= orderChanged;
-            if (orderChanged) positioning.dataReordered();
-            else if (contentChanged && !dataChanged) positioning.beginAnchor(offset);
-            values.clear(); values.putAll(nextValues); order = next;
-            published = current;
-        }
+        boolean spacingChanged = gap != nextGap;
+        boolean orderChanged = change == DataChange.ORDER;
         // 同键值更新只结束受影响高度的精确资格；前缀索引仅随结构或全局度量条件重建。
         if (orderChanged || reset || spacingChanged) {
             if ((grid || layout != null) && reflow.isEmpty() && height > 0) {
                 // 估算校正不能先销毁仍在屏内的卡片。仅保留换代前的一个可见窗口，不累加预取范围。
-                for (int i = heights.at(offset); i < heights.size() && heights.start(i) < (long) offset + height;
-                        i = heights.nextVisible(i)) {
+                int limit = rowLimit((long) offset + height);
+                for (int i = heights.at(offset); i < limit; i = heights.nextVisible(i)) {
                     K identity = heights.key(i);
                     if (rows.containsKey(identity)) reflow.add(identity);
                 }
@@ -194,21 +228,21 @@ final class VirtualCollectionController<T, K> implements SceneControl {
             measuredCondition = nextCondition;
         }
         // 内部高度资格变化也须通过正式排列取得本批度量，不能只依赖单元格恰好改了节点属性。
-        if (contentChanged || orderChanged || reset || spacingChanged) viewRevision.set(++revision);
+        if (change != DataChange.NONE || reset || spacingChanged) viewRevision.set(++revision);
         if (orderChanged || structureChanged) logicalRevision.set(++logicalClock);
-        positioning.validate();
+    }
+
+    private Set<K> retainedRows() {
+        List<SceneNode> retainedFocus = runtime.focusRouter().retainedFocus().get();
+        SceneNode pressed = runtime.pointerRouter().pressedTarget().get();
         Set<K> needed = new LinkedHashSet<>();
         reflow.retainAll(values.keySet());
         needed.addAll(reflow);
         // 度量换代后保留原视口锚点，待取得新行高再完成锚定。
         positioning.retain(needed);
-        if (navigationKey != null && values.containsKey(navigationKey)) needed.add(navigationKey);
-        for (K identity : directionalEntryKeys) if (values.containsKey(identity)) needed.add(identity);
-        for (Row<T, K> row : rows.values()) {
-            boolean retained = contains(row.node, pressed);
-            for (SceneNode focused : retainedFocus) retained |= contains(row.node, focused);
-            if (values.containsKey(row.key) && retained) needed.add(row.key);
-        }
+        for (K identity : navigationRows) if (values.containsKey(identity)) needed.add(identity);
+        retainInput(needed, pressed);
+        for (SceneNode focused : retainedFocus) retainInput(needed, focused);
         // 额外保留项也要连同本行兄弟一起度量。换列时不卸载持有焦点或手势的卡片。
         if (columns > 1 && !needed.isEmpty()) {
             Set<Integer> starts = new LinkedHashSet<>();
@@ -218,14 +252,49 @@ final class VirtualCollectionController<T, K> implements SceneControl {
                 for (int i = start; i < end; i++) needed.add(heights.key(i));
             }
         }
+        return needed;
+    }
+
+    private void retainInput(Set<K> needed, SceneNode target) {
+        K identity = keyContaining(target);
+        if (identity != null && values.containsKey(identity)) needed.add(identity);
+    }
+
+    /** 视口末端为开区间，定位最后一个像素所在整行即可，无须逐项查前缀高度。 */
+    private int rowLimit(long end) {
+        if (end <= 0) return 0;
+        int last = heights.at(end - 1);
+        return last == heights.size() ? last : heights.after(last);
+    }
+
+    private void includeViewport(Collection<K> needed, SceneVirtualList.Options policy) {
         int prefetch = policy.overscan >= 0 ? policy.overscan : height;
         int from = heights.at(Math.max(0L, (long) offset - prefetch));
-        long end = grid && height == 0 ? 0 : (long) offset + height + prefetch;
-        for (int i = from; i < heights.size() && heights.start(i) < end; i = heights.nextVisible(i)) {
+        int limit = grid && height == 0 ? 0 : rowLimit((long) offset + height + prefetch);
+        for (int i = from; i < limit; i = heights.nextVisible(i)) {
             needed.add(heights.key(i));
         }
-        List<SceneNode> nextNodes = new ArrayList<>();
-        Map<K, Row<T, K>> nextRows = new LinkedHashMap<>();
+    }
+
+    /** 焦点、按压或像素滚动可落在同一窗口。仅在原声明仍按序拥有这些挂载时复用。 */
+    private boolean sameRows(Collection<K> needed, boolean hasRetainedRows) {
+        List<SceneNode> children = root.children();
+        if (needed.size() != rows.size() || children.size() != rows.size()) return false;
+        if (hasRetainedRows && !needed.containsAll(rows.keySet())) return false;
+        Collection<K> ordered = hasRetainedRows ? rows.keySet() : needed;
+        int index = 0;
+        for (K identity : ordered) {
+            SceneNode node = children.get(index++);
+            if (node != rowNode(identity) || node.destroyed()
+                    || node.runtime() != runtime || node.parent() != root || node.logicalOwner() != this) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void reconcileRows(Collection<K> needed, boolean hasRetainedRows, DataChange change) {
+        List<Row<T, K>> nextRows = new ArrayList<>(needed.size());
         List<SceneNode> acquired = new ArrayList<>();
         try {
             for (K identity : needed) {
@@ -239,15 +308,20 @@ final class VirtualCollectionController<T, K> implements SceneControl {
                     // 只为当前真实行注册低优先默认；调用方的局部角色/名称覆盖保持原顺序。
                     child.bind((ownerRuntime, self, owner) -> ownerRuntime.bindDefaultSemantics(self, () -> itemSemantics(identity, self)));
                     row = new Row<>(identity, value, child);
-                } else row.value.set(values.get(identity));
-                nextRows.put(identity, row);
+                } else if (change != DataChange.NONE) {
+                    row.value.set(values.get(identity));
+                }
+                nextRows.add(row);
             }
-            // 准备行与有限保留行统一按真实逻辑顺序发布，供几何与 Tab 共用。
-            List<K> sorted = new ArrayList<>(nextRows.keySet());
-            sorted.sort((left, right) -> Integer.compare(heights.position(left), heights.position(right)));
-            for (K identity : sorted) nextNodes.add(nextRows.get(identity).node);
+            // 视口按逻辑顺序加入，只有额外保留行可能打乱几何与 Tab 共用的顺序。
+            if (hasRetainedRows) {
+                nextRows.sort((left, right) -> Integer.compare(heights.position(left.key), heights.position(right.key)));
+            }
+            List<SceneNode> nextNodes = new ArrayList<>(nextRows.size());
+            for (Row<T, K> row : nextRows) nextNodes.add(row.node);
             runtime.reconcile(root, nextNodes, this, true);
-            rows.clear(); for (K identity : sorted) rows.put(identity, nextRows.get(identity));
+            rows.clear();
+            for (Row<T, K> row : nextRows) rows.put(row.key, row);
         } catch (RuntimeException | Error failure) {
             // 尚未交给正式树的声明同样已取得资源，失败时结束它们，保留原构造错误。
             for (SceneNode child : acquired) if (child.runtime() == null && child.parent() == null) {
@@ -256,11 +330,6 @@ final class VirtualCollectionController<T, K> implements SceneControl {
             }
             throw failure;
         }
-    }
-
-    private static boolean contains(SceneNode row, SceneNode target) {
-        for (SceneNode cursor = target; cursor != null; cursor = cursor.parent()) if (cursor == row) return true;
-        return false;
     }
 
     @Override public List<ReadableSignal<?>> arrangementDependencies(SceneNode node) {
@@ -339,9 +408,12 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     private void geometry(SceneGeometryView worldGeometry) {
         SceneGeometryView geometry = worldGeometry == null ? null : worldGeometry.asControl(root);
         if (!active || root.runtime() != runtime) return;
-        if (geometry == null) { stableGeometry = null; positioning.unavailable(); return; }
-        SceneGeometryView.Entry view = geometry.get(root);
-        if (view == null) { positioning.unavailable(); return; }
+        SceneGeometryView.Entry view = geometry == null ? null : geometry.get(root);
+        if (view == null) {
+            stableGeometry = null;
+            positioning.unavailable();
+            return;
+        }
         positioning.validate();
         int nextWidth = Math.max(0, view.box.width - root.padding() * 2);
         int nextHeight = Math.max(0, view.box.height - root.padding() * 2);
@@ -384,38 +456,42 @@ final class VirtualCollectionController<T, K> implements SceneControl {
     }
 
     private boolean rangePrepared() {
-        for (int i = heights.at(offset); i < heights.size() && heights.start(i) < (long) offset + height;
-                i = heights.nextVisible(i))
+        int limit = rowLimit((long) offset + height);
+        for (int i = heights.at(offset); i < limit; i = heights.nextVisible(i))
             if (!rows.containsKey(heights.key(i)) || !heights.known(heights.key(i))) return false;
         return true;
     }
 
     private SceneNode firstFocusable(SceneNode node) {
         if (!runtime.interactive(node)) return null;
-        if (node.focusable() && runtime.interactive(node)) return node;
+        if (node.focusable()) return node;
         for (SceneNode child : node.children()) { SceneNode found = firstFocusable(child); if (found != null) return found; }
         return null;
     }
 
     @Override public SceneFocusTraversal focusTraversal(SceneNode node) {
         return new SceneFocusTraversal() {
-            public Cursor begin(SceneNode from, boolean backward) { return beginTraversal(from, backward); }
+            public Cursor begin(SceneNode from, boolean backward) {
+                return new LogicalNavigation(from, backward, keyContaining(from));
+            }
             public DirectionalCursor beginDirection(SceneNode from, SceneNavigationEvent direction, LayoutBox origin) {
-                return beginDirectional(from, direction, origin);
+                return new DirectionalNavigation(from, direction, origin);
             }
         };
     }
 
-    private SceneFocusTraversal.Cursor beginTraversal(SceneNode from, boolean backward) {
-        K initialKey = null;
-        for (Row<T, K> row : rows.values()) if (contains(row.node, from)) { initialKey = row.key; break; }
-        return beginTraversal(from, backward, initialKey);
+    private K keyContaining(SceneNode target) {
+        // 每个输入联系只沿父链找一次直属行，避免对全部驻留行逐一回溯焦点祖先。
+        while (target != null && target.parent() != root) target = target.parent();
+        if (target == null) return null;
+        for (Row<T, K> row : rows.values()) if (row.node == target) return row.key;
+        return null;
     }
 
     SceneFocusTraversal.Cursor beginAt(K key, boolean backward) { return beginAt(key, backward, true); }
 
     SceneFocusTraversal.Cursor beginAt(K key, boolean backward, boolean reveal) {
-        SceneFocusTraversal.Cursor delegate = beginTraversal(null, backward, Objects.requireNonNull(key, "起点键"));
+        SceneFocusTraversal.Cursor delegate = new LogicalNavigation(null, backward, Objects.requireNonNull(key, "起点键"));
         return new SceneFocusTraversal.Cursor() {
             public SceneFocusTraversal.Result prepare() {
                 SceneFocusTraversal.Result result = delegate.prepare();
@@ -426,152 +502,200 @@ final class VirtualCollectionController<T, K> implements SceneControl {
         };
     }
 
-    private SceneFocusTraversal.Cursor beginTraversal(SceneNode from, boolean backward, K fromKey) {
-        return new SceneFocusTraversal.Cursor() {
-            int position;
-            SceneNode after = from;
-            K candidate;
-            SceneFocusTraversal.Cursor rowCursor;
-            boolean initialized, closed;
-            public SceneFocusTraversal.Result prepare() {
-                if (closed || !active) return SceneFocusTraversal.Result.end();
-                if (published == null) return SceneFocusTraversal.Result.waiting();
-                if (!initialized) {
-                    initialized = true; position = fromKey == null ? (backward ? heights.size() - 1 : 0) : heights.position(fromKey);
-                }
-                while (position >= 0 && position < heights.size()) {
-                    if (candidate == null) candidate = heights.key(position);
-                    if (!values.containsKey(candidate))
-                        return SceneFocusTraversal.Result.cancelled();
-                    Row<T, K> row = rows.get(candidate);
-                    if (row == null || row.node.runtime() != runtime) {
-                        if (!Objects.equals(navigationKey, candidate)) {
-                            navigationKey = candidate; viewRevision.set(++revision);
-                        }
-                        return SceneFocusTraversal.Result.waiting();
-                    }
-                    if (rowCursor == null) rowCursor = runtime.beginFocusTraversal(row.node, after, backward);
-                    SceneFocusTraversal.Result result = rowCursor.prepare();
-                    if (result.status != SceneFocusTraversal.Result.Status.END) return result;
-                    rowCursor.close(); rowCursor = null;
-                    position = heights.position(candidate) + (backward ? -1 : 1);
-                    candidate = null; after = null;
-                }
-                return SceneFocusTraversal.Result.end();
-            }
-            public void close() {
-                if (closed) return;
-                closed = true;
-                try { if (rowCursor != null) rowCursor.close(); }
-                finally {
-                    rowCursor = null;
-                    if (navigationKey != null) { navigationKey = null; viewRevision.set(++revision); }
-                }
-            }
-        };
+    private K keyAt(int index) {
+        return index >= 0 && index < heights.size() ? heights.key(index) : null;
     }
 
-    private SceneFocusTraversal.DirectionalCursor beginDirectional(SceneNode from, SceneNavigationEvent direction, LayoutBox origin) {
-        K initial = null;
-        for (Row<T, K> row : rows.values()) if (contains(row.node, from)) { initial = row.key; break; }
-        final K fromKey = initial;
-        final boolean layoutVertical = direction == SceneNavigationEvent.UP || direction == SceneNavigationEvent.DOWN;
-        return new SceneFocusTraversal.DirectionalCursor() {
-            int position = fromKey == null ? Math.min(heights.size() - 1, heights.at(offset)) : heights.position(fromKey);
-            K candidate;
-            boolean first = true, closed;
-            final Set<K> visibleKeys = new LinkedHashSet<>();
-            SceneFocusTraversal.DirectionalCursor search;
-            public SceneFocusTraversal.Result prepare(SceneGeometryView worldGeometry) {
-                SceneGeometryView geometry = worldGeometry.world();
-                if (closed || !active || !runtime.interactive(root)) return SceneFocusTraversal.Result.cancelled();
-                if (fromKey != null && !values.containsKey(fromKey)) return SceneFocusTraversal.Result.cancelled();
-                if (geometry.asControl(root) != stableGeometry) return SceneFocusTraversal.Result.waiting();
-                club.heiqi.uilib.ui.scene.geometry.SceneTransform frame = geometry.get(root).transform;
-                double projection = direction == SceneNavigationEvent.UP ? -frame.d : direction == SceneNavigationEvent.DOWN ? frame.d
-                        : direction == SceneNavigationEvent.LEFT ? -frame.c : frame.c;
-                boolean vertical = frame.identity() ? layoutVertical : Math.abs(projection) > Math.ulp(frame.maximumScale()) * 4;
-                int step = projection < 0 ? -1 : 1;
-                LayoutBox start = geometry.get(from) == null ? origin : geometry.get(from).box;
-                if (first && fromKey == null) {
-                    // 外部入口只提供当前可见行；实际所属边界与普通候选仍由共同内核准备。
-                    if (search == null) {
-                        List<SceneNode> visible = new ArrayList<>();
-                        for (Row<T, K> row : rows.values()) {
-                            SceneGeometryView.Entry entry = geometry.get(row.node);
-                            if (entry != null && !geometry.visibleRegion(row.node).empty()) {
-                                visible.add(row.node); visibleKeys.add(row.key);
-                            }
-                        }
-                        // 共享游标等待内集合期间，本控件有限保留其稳定根集合。
-                        directionalEntryKeys = visibleKeys;
-                        if (!visibleKeys.isEmpty()) viewRevision.set(++revision);
-                        search = runtime.beginDirectionalTraversal(visible, from, direction, start);
-                    }
-                    SceneFocusTraversal.Result result = search.prepare(geometry);
-                    if (closed) return SceneFocusTraversal.Result.cancelled();
-                    if (result.status != SceneFocusTraversal.Result.Status.END) return result;
-                    search.close(); search = null;
-                    directionalEntryKeys = Collections.emptySet();
-                    if (!visibleKeys.isEmpty()) viewRevision.set(++revision);
-                    if (step < 0) position = Math.min(heights.size() - 1, heights.at((long)offset + height));
-                }
-                first = false;
-                while (position >= 0 && position < heights.size()) {
-                    if (candidate == null) candidate = heights.key(position);
-                    if (!values.containsKey(candidate)) return SceneFocusTraversal.Result.cancelled();
-                    // 可见入口的END已搜索这些行，完整行序只推进尚未搜索的逻辑行。
-                    int at = heights.position(candidate);
-                    if (search == null) {
-                        List<SceneNode> line = new ArrayList<>();
-                        int end = heights.after(at);
-                        for (int i = heights.first(at); i < end; i++) {
-                            K key = heights.key(i);
-                            if (visibleKeys.contains(key)) continue;
-                            Row<T, K> row = rows.get(key);
-                            if (row == null || row.node.runtime() != runtime || geometry.get(row.node) == null
-                                    && !Integer.valueOf(-1).equals(measured.get(row.node))) {
-                                retainLine(candidate);
-                                return SceneFocusTraversal.Result.waiting();
-                            }
-                            line.add(row.node);
-                        }
-                        if (line.isEmpty()) {
-                            position = step > 0 ? end : heights.first(at) - 1;
-                            candidate = null;
-                            continue;
-                        }
-                        retainLine(candidate);
-                        search = runtime.beginDirectionalTraversal(line, from, direction, start);
-                    }
-                    SceneFocusTraversal.Result result = search.prepare(geometry);
-                    if (closed) return SceneFocusTraversal.Result.cancelled();
-                    if (result.status != SceneFocusTraversal.Result.Status.END) return result;
-                    search.close(); search = null;
-                    if (fromKey != null && !vertical) return SceneFocusTraversal.Result.end();
-                    position = step > 0 ? heights.after(at) : heights.first(at) - 1;
-                    candidate = null;
-                }
-                return SceneFocusTraversal.Result.end();
-            }
+    /** 只跨批次保留业务键。等待期间删掉目标应取消意图，删掉前缀则按目标的新位置继续。 */
+    private abstract class RowNavigation {
+        K candidate;
+        boolean closed;
+        private Set<K> requested;
 
-            private void retainLine(K key) {
-                if (Objects.equals(navigationKey, key)) return;
-                navigationKey = key;
+        final Result awaitRow() {
+            return awaitRows(Collections.singleton(candidate));
+        }
+
+        final Result awaitRows(Set<K> keys) {
+            if (requested != navigationRows || !keys.equals(requested)) {
+                requested = keys;
+                navigationRows = keys;
                 viewRevision.set(++revision);
             }
+            return Result.waiting();
+        }
 
-            public void close() {
-                if (closed) return;
-                closed = true;
-                try { if (search != null) search.close(); }
-                finally {
-                    search = null;
-                    if (!directionalEntryKeys.isEmpty()) { directionalEntryKeys = Collections.emptySet(); viewRevision.set(++revision); }
-                    if (navigationKey != null) { navigationKey = null; viewRevision.set(++revision); }
+        abstract void closeChild();
+
+        public final void close() {
+            if (closed) return;
+            closed = true;
+            try {
+                // 每次等待使用本游标的键集。子游标退出可同步发起新导航，先释放本次联系。
+                if (navigationRows == requested) {
+                    navigationRows = Collections.emptySet();
+                    viewRevision.set(++revision);
                 }
+            } finally {
+                closeChild();
             }
-        };
+        }
+    }
+
+    private final class LogicalNavigation extends RowNavigation implements SceneFocusTraversal.Cursor {
+        private final boolean backward;
+        private SceneNode after;
+        private SceneFocusTraversal.Cursor rowCursor;
+        private boolean initialized;
+
+        LogicalNavigation(SceneNode from, boolean backward, K fromKey) {
+            this.backward = backward;
+            after = from;
+            candidate = fromKey;
+        }
+
+        @Override public Result prepare() {
+            if (closed || !active) return Result.cancelled();
+            if (published == null) return Result.waiting();
+            if (!initialized) {
+                initialized = true;
+                if (candidate == null) candidate = keyAt(backward ? heights.size() - 1 : 0);
+            }
+            while (candidate != null) {
+                int position = heights.position(candidate);
+                if (position < 0) return Result.cancelled();
+                SceneNode row = rowNode(candidate);
+                if (row == null || row.runtime() != runtime) return awaitRow();
+                if (rowCursor == null) {
+                    SceneFocusTraversal.Cursor next = runtime.beginFocusTraversal(row, after, backward);
+                    if (closed || !active) {
+                        next.close();
+                        return Result.cancelled();
+                    }
+                    rowCursor = next;
+                }
+                Result result = rowCursor.prepare();
+                if (closed || !active) return Result.cancelled();
+                if (result.status == Result.Status.WAITING) return awaitRow();
+                if (result.status != Result.Status.END) return result;
+                closeChild();
+                if (closed || !active) return Result.cancelled();
+                candidate = keyAt(position + (backward ? -1 : 1));
+                after = null;
+            }
+            return Result.end();
+        }
+
+        @Override void closeChild() {
+            SceneFocusTraversal.Cursor previous = rowCursor;
+            rowCursor = null;
+            if (previous != null) previous.close();
+        }
+    }
+
+    private final class DirectionalNavigation extends RowNavigation implements SceneFocusTraversal.DirectionalCursor {
+        private final SceneNode from;
+        private final K fromKey;
+        private final SceneNavigationEvent direction;
+        private final LayoutBox origin;
+        private final Set<K> visibleKeys = new LinkedHashSet<>();
+        private boolean entering;
+        private SceneFocusTraversal.DirectionalCursor search;
+
+        DirectionalNavigation(SceneNode from, SceneNavigationEvent direction, LayoutBox origin) {
+            this.from = from;
+            this.direction = direction;
+            this.origin = origin;
+            fromKey = keyContaining(from);
+            candidate = fromKey;
+            entering = fromKey == null;
+        }
+
+        @Override public Result prepare(SceneGeometryView worldGeometry) {
+            if (closed || !active || !runtime.interactive(root)) return Result.cancelled();
+            if (fromKey != null && !values.containsKey(fromKey)) return Result.cancelled();
+            SceneGeometryView geometry = worldGeometry.world();
+            if (geometry.asControl(root) != stableGeometry) return Result.waiting();
+            SceneTransform frame = geometry.get(root).transform;
+            double projection = projection(frame);
+            int step = projection < 0 ? -1 : 1;
+            SceneGeometryView.Entry source = geometry.get(from);
+            LayoutBox start = source == null ? origin : source.box;
+            if (entering) {
+                Result result = prepareEntry(geometry, start);
+                if (result.status != Result.Status.END) return result;
+                entering = false;
+                long edge = step > 0 ? offset : (long) offset + height;
+                candidate = keyAt(Math.min(heights.size() - 1, heights.at(edge)));
+            }
+            boolean vertical = frame.identity() ? direction == SceneNavigationEvent.UP || direction == SceneNavigationEvent.DOWN
+                    : Math.abs(projection) > Math.ulp(frame.maximumScale()) * 4;
+            while (candidate != null) {
+                int position = heights.position(candidate);
+                if (position < 0) return Result.cancelled();
+                Result result = prepareLine(geometry, start, position);
+                if (result.status != Result.Status.END) return result;
+                if (fromKey != null && !vertical) return Result.end();
+                candidate = keyAt(step > 0 ? heights.after(position) : heights.first(position) - 1);
+            }
+            return Result.end();
+        }
+
+        private double projection(SceneTransform frame) {
+            if (direction == SceneNavigationEvent.UP) return -frame.d;
+            if (direction == SceneNavigationEvent.DOWN) return frame.d;
+            return direction == SceneNavigationEvent.LEFT ? -frame.c : frame.c;
+        }
+
+        private Result prepareEntry(SceneGeometryView geometry, LayoutBox start) {
+            // 外部先从当前可见行进入，只有内层游标需等待时才保留这些根。
+            if (search == null) {
+                List<SceneNode> visible = new ArrayList<>();
+                for (Row<T, K> row : rows.values()) {
+                    if (geometry.get(row.node) != null && !geometry.visibleRegion(row.node).empty()) {
+                        visible.add(row.node);
+                        visibleKeys.add(row.key);
+                    }
+                }
+                search = runtime.beginDirectionalTraversal(visible, from, direction, start);
+            }
+            return prepareSearch(geometry);
+        }
+
+        private Result prepareLine(SceneGeometryView geometry, LayoutBox start, int position) {
+            if (search == null) {
+                List<SceneNode> line = new ArrayList<>();
+                int end = heights.after(position);
+                for (int i = heights.first(position); i < end; i++) {
+                    K key = heights.key(i);
+                    if (visibleKeys.contains(key)) continue;
+                    SceneNode row = rowNode(key);
+                    if (row == null || row.runtime() != runtime || geometry.get(row) == null
+                            && !Integer.valueOf(-1).equals(measured.get(row))) {
+                        return awaitRow();
+                    }
+                    line.add(row);
+                }
+                if (line.isEmpty()) return Result.end();
+                search = runtime.beginDirectionalTraversal(line, from, direction, start);
+            }
+            return prepareSearch(geometry);
+        }
+
+        private Result prepareSearch(SceneGeometryView geometry) {
+            Result result = search.prepare(geometry);
+            if (closed || !active) return Result.cancelled();
+            if (result.status == Result.Status.WAITING) return entering ? awaitRows(visibleKeys) : awaitRow();
+            if (result.status != Result.Status.END) return result;
+            closeChild();
+            return closed || !active ? Result.cancelled() : result;
+        }
+
+        @Override void closeChild() {
+            SceneFocusTraversal.DirectionalCursor previous = search;
+            search = null;
+            if (previous != null) previous.close();
+        }
     }
 
     @Override public void scrollPositionRequested(SceneNode node, SceneNode.Axis axis, int requested,
@@ -606,7 +730,13 @@ final class VirtualCollectionController<T, K> implements SceneControl {
 
     private void dispose() {
         reflow.clear();
-        rows.clear(); values.clear(); measured.clear(); heights.clear(); order = Collections.emptyList();
-        published = null; directionalEntryKeys = Collections.emptySet(); positioning.reset();
+        rows.clear();
+        values = Collections.emptyMap();
+        measured.clear();
+        heights.clear();
+        order = Collections.emptyList();
+        published = null;
+        navigationRows = Collections.emptySet();
+        positioning.reset();
     }
 }
