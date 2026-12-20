@@ -20,7 +20,7 @@ dependencies {
 }
 ```
 
-离线接入可下载 [Core Maven ZIP](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases/download/5.0.0-beta6/qz-uilib-core-5.0.0-beta6-maven.zip)，解压后将其中的 Maven 目录加入项目仓库。
+使用[工作台主题和画布输入更新](.changelogs/5.0.0-beta7.md)时，下载 [Core 5.0.0-beta7 Maven ZIP](https://github.com/QuanhuZeYu/Qz-UILib-Core/releases/download/5.0.0-beta7/qz-uilib-core-5.0.0-beta7-maven.zip)，把解压目录加入 Maven 仓库，将示例版本改为 `5.0.0-beta7`。
 
 ## 从示例入手
 
